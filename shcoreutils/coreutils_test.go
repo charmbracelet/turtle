@@ -218,3 +218,56 @@ func TestExecHandlerNestedExec(t *testing.T) {
 		}
 	})
 }
+
+func TestExecHandlerNestedEnvChdir(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+		system bool
+		inSub  bool
+	}{
+		{"-C", "env -C sub pwd -P", false, true},
+		{"--chdir", "env --chdir=sub pwd -P", false, true},
+		{"chained", "env -C sub env pwd -P", false, true},
+		{"no chdir", "env pwd -P", false, false},
+		{"system utility", "env -C sub /bin/pwd", true, true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			if test.system && runtime.GOOS == "windows" {
+				t.Skip("requires /bin/pwd")
+			}
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			out, err := runScript(t, dir, test.script)
+			if err != nil {
+				t.Fatalf("unexpected error: %v (output %q)", err, out)
+			}
+			want := dir
+			if test.inSub {
+				want = filepath.Join(dir, "sub")
+			}
+			got, err := filepath.EvalSymlinks(strings.TrimSpace(out))
+			if err != nil {
+				t.Fatalf("invalid directory %q: %v", out, err)
+			}
+			realWant, err := filepath.EvalSymlinks(want)
+			if err != nil {
+				t.Fatalf("invalid expected directory %q: %v", want, err)
+			}
+			if got != realWant {
+				t.Errorf("utility ran in %q, want %q", out, want)
+			}
+		})
+	}
+	t.Run("a missing directory fails", func(t *testing.T) {
+		t.Parallel()
+		out, err := runScript(t, t.TempDir(), "env -C nope pwd -P")
+		if code, ok := errors.AsType[interp.ExitStatus](err); !ok || int(code) != 125 {
+			t.Errorf("error = %v (output %q), want exit status 125", err, out)
+		}
+	})
+}
