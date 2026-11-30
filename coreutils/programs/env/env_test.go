@@ -21,6 +21,7 @@ type execRecord struct {
 	name   string
 	args   []string
 	env    []string
+	dir    string
 	status int
 	err    error
 }
@@ -40,6 +41,7 @@ func newRuntime(environ []string, rec *execRecord) *coreutils.Runtime {
 	if rec != nil {
 		rt.Exec = func(_ context.Context, opts coreutils.ExecOpts) (int, error) {
 			rec.called, rec.name, rec.args, rec.env = true, opts.Name, opts.Args, opts.Env
+			rec.dir = opts.Dir
 			return rec.status, rec.err
 		}
 	}
@@ -563,26 +565,50 @@ func TestRunChdir(t *testing.T) {
 		fsys     fsx.MemoryFS
 		args     []string
 		wantWd   string
+		start    string
+		wantDir  string
+		wantCall bool
 		wantErr  string
 		wantCode int
 	}{
 		{
-			name:   "-C changes the working directory",
-			fsys:   fsx.MemoryFS{"sub": {Mode: fs.ModeDir | 0o755}},
-			args:   []string{"-C", "sub", "utility"},
-			wantWd: "sub",
+			name:     "-C changes the working directory",
+			fsys:     fsx.MemoryFS{"sub": {Mode: fs.ModeDir | 0o755}},
+			args:     []string{"-C", "sub", "utility"},
+			wantWd:   "sub",
+			wantDir:  "sub",
+			wantCall: true,
 		},
 		{
-			name:   "--chdir works too",
-			fsys:   fsx.MemoryFS{"sub": {Mode: fs.ModeDir | 0o755}},
-			args:   []string{"--chdir=sub", "utility"},
-			wantWd: "sub",
+			name:     "--chdir works too",
+			fsys:     fsx.MemoryFS{"sub": {Mode: fs.ModeDir | 0o755}},
+			args:     []string{"--chdir=sub", "utility"},
+			wantWd:   "sub",
+			wantDir:  "sub",
+			wantCall: true,
 		},
 		{
 			name:   "-C resolves a nested directory",
 			fsys:   fsx.MemoryFS{"a/b": {Mode: fs.ModeDir | 0o755}},
 			args:   []string{"-C", "a/b"},
 			wantWd: "a/b",
+		},
+		{
+			name:     "-C forwards the resolved directory",
+			fsys:     fsx.MemoryFS{"base/sub": {Mode: fs.ModeDir | 0o755}},
+			start:    "base",
+			args:     []string{"-C", "sub", "utility"},
+			wantWd:   "base/sub",
+			wantDir:  "base/sub",
+			wantCall: true,
+		},
+		{
+			name:     "no -C forwards the original working directory",
+			start:    "base",
+			args:     []string{"utility"},
+			wantWd:   "base",
+			wantDir:  "base",
+			wantCall: true,
 		},
 		{
 			name:     "a missing directory fails",
@@ -604,14 +630,18 @@ func TestRunChdir(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			rec := &execRecord{}
 			rt := newRuntime(nil, rec)
-			rt.FS = test.fsys
+			rt.FS, rt.WorkingDir = test.fsys, test.start
 			err := New(rt).Run(t.Context(), test.args...)
-			if exitErr, ok := errors.AsType[*coreutils.ExitError](err); ok {
-				if exitErr.Code != test.wantCode {
-					t.Errorf("Run() exit code = %d, want %d", exitErr.Code, test.wantCode)
+			if test.wantCode == 0 {
+				if err != nil {
+					t.Errorf("Run() error = %v, want nil", err)
 				}
-			} else if err != nil && test.wantCode != 0 {
-				t.Fatalf("Run() error = %v, want a *coreutils.ExitError", err)
+			} else if exitErr, ok := errors.AsType[*coreutils.ExitError](err); !ok || exitErr.Code != test.wantCode {
+				t.Errorf("Run() error = %v, want exit status %d", err, test.wantCode)
+			}
+			if rec.called != test.wantCall || rec.dir != test.wantDir {
+				t.Errorf("Exec called = %t, directory = %q, want %t, %q",
+					rec.called, rec.dir, test.wantCall, test.wantDir)
 			}
 			if got := rt.WorkingDir; got != test.wantWd {
 				t.Errorf("WorkingDir = %q, want %q", got, test.wantWd)
