@@ -122,9 +122,9 @@
 * The arithmetic is 64-bit, so operands or results beyond int64 fail with
   exit status 3 ('Numerical result out of range'), where GNU computes
   exactly with multiple precision.
-* Patterns support no backreferences, and GNU's `\+`, `\?` and `\|`
-  extensions match literally, like the patterns of the `sed` and `grep` of
-  this project.
+* Patterns support no backreferences; GNU's `\+`, `\?` and `\|` extensions
+  are supported, like in the `sed` and `grep` of this project, but an empty
+  alternation branch is an error, as in the BSD grep.
 * String comparisons order bytewise, in the C locale, like the other
   utilities here.
 

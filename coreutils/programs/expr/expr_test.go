@@ -792,13 +792,15 @@ func TestPatternMatching(t *testing.T) {
 			wantOut: "é\n",
 		},
 		{
-			// The GNU \+ quantifier is unsupported by the basic regular
-			// expressions of internal/bre; see the deviations section of
-			// coreutils/README.md.
-			name:     "the GNU plus quantifier is ordinary in a pattern",
-			args:     []string{"aaa", ":", "a\\+"},
-			wantOut:  "0\n",
-			wantCode: 1,
+			// The GNU \+ quantifier; see the GNU manual's "String expressions".
+			name:    "the GNU plus quantifier counts one or more",
+			args:    []string{"aaa", ":", "a\\+"},
+			wantOut: "3\n",
+		},
+		{
+			name:    "the GNU bar quantifier alternates",
+			args:    []string{"abc", ":", "x\\|abc"},
+			wantOut: "3\n",
 		},
 		{
 			name:    "the match result feeds an arithmetic operation",
