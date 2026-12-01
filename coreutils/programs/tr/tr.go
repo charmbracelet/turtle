@@ -86,7 +86,7 @@ func (p *Prog) copy(ctx context.Context, t *translator) error {
 	r := ctxio.NewReader(ctx, p.Stdin)
 	for {
 		n, readErr := r.Read(in)
-		if n > 0 {
+		if n > 0 || readErr != nil {
 			data := append(carry, in[:n]...)
 			// At the end of the input every byte is final, even when it
 			// doesn't form a valid character.
