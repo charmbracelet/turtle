@@ -645,6 +645,10 @@ func (r *runner) extractMember(ctx context.Context, file *zip.File) error {
 		r.fail(file.Name, err)
 		return nil
 	}
+	if err := r.refuseSymlink(name, isDirEntry(file)); err != nil {
+		r.fail(file.Name, err)
+		return nil
+	}
 	target := r.target(name)
 	resolved := r.rt.FsPath(target)
 	if isDirEntry(file) {
@@ -657,6 +661,33 @@ func (r *runner) extractMember(ctx context.Context, file *zip.File) error {
 		return r.extractSymlink(ctx, target, resolved, file)
 	}
 	return r.extractFile(ctx, target, resolved, file)
+}
+
+// refuseSymlink rejects a member whose path, below the extraction directory,
+// goes through a symbolic link, so an archive can't write or chmod outside
+// the directory through a link it created itself. The components of a
+// directory member are all checked, since its attributes are set through
+// them; the last component of a file member is replaced by the extraction.
+func (r *runner) refuseSymlink(name string, dir bool) error {
+	parts := strings.Split(name, "/")
+	if !dir {
+		parts = parts[:len(parts)-1]
+	}
+	prefix := ""
+	for _, comp := range parts {
+		prefix = path.Join(prefix, comp)
+		fi, err := r.rt.FS.Lstat(r.rt.FsPath(r.target(prefix)))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			// Deeper components can't exist either.
+			return nil
+		case err != nil:
+			return err
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("refusing to extract through symbolic link '%s'", prefix)
+		}
+	}
+	return nil
 }
 
 // target joins a member name with the extraction directory, as the messages
@@ -694,6 +725,11 @@ func (r *runner) extractDir(target, resolved string, file *zip.File) error {
 
 // fixDir restores the mode and modification time of an extracted directory.
 func (r *runner) fixDir(dir dirFix) {
+	// A later member may have replaced the directory with a link, which
+	// must not be followed.
+	if fi, err := r.rt.FS.Lstat(dir.name); err == nil && !fi.IsDir() {
+		return
+	}
 	if err := r.rt.FS.Chmod(dir.name, dir.mode); err != nil {
 		r.fail(dir.name, err)
 		return
