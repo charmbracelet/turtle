@@ -15,6 +15,7 @@ type runner struct {
 	opts         options
 	format       diff.PatchFormat
 	backed       map[string]bool     // paths already holding a backup
+	rejected     map[string]bool     // reject paths already written by this run
 	intermediate map[string][]string // target lines an earlier patch produced for an output file
 	outWritten   bool                // whether the output file holds a version already
 }
@@ -153,7 +154,13 @@ func (r *runner) writeRejects(pr diff.Patch, outcomes []diff.Outcome, target, na
 	if len(failed) == 0 {
 		return nil
 	}
-	f, err := r.p.FS.OpenFile(r.rejectPath(target), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666&^r.p.Umask.Perm())
+	path := r.rejectPath(target)
+	flag := os.O_WRONLY | os.O_CREATE | os.O_APPEND
+	if !r.rejected[path] {
+		r.rejected[path] = true
+		flag = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	}
+	f, err := r.p.FS.OpenFile(path, flag, 0o666&^r.p.Umask.Perm())
 	if err != nil {
 		return err
 	}
