@@ -37,7 +37,7 @@ func (r *runner) patchOne(ctx context.Context, pr diff.Patch, operand string) (b
 		return false, err
 	}
 
-	out, outcomes, skipped, reversed := r.apply(lines, pr)
+	out, outcomes, skipped, reversed := r.apply(lines, pr, name)
 	if skipped {
 		// The patch was reversed or already applied, and skipped.
 		return true, nil
@@ -63,10 +63,22 @@ func (r *runner) patchOne(ctx context.Context, pr diff.Patch, operand string) (b
 }
 
 // apply applies the hunks of the patch, handling one that comes out
-// reversed or already applied: it gets skipped, or applied backwards when
-// the answer to the prompt accepts it.
-func (r *runner) apply(lines []string, pr diff.Patch) (out []string, outcomes []diff.Outcome, skipped, reversed bool) {
+// reversed or already applied, or that creates a file which already
+// exists: it gets skipped, or applied backwards when the answer to the
+// prompt accepts it.
+func (r *runner) apply(lines []string, pr diff.Patch, name string) (out []string, outcomes []diff.Outcome, skipped, reversed bool) {
 	applier := diff.Applier{Blank: r.opts.blank}
+	if pr.From == "/dev/null" && len(lines) > 0 {
+		when := ""
+		if r.opts.reverse {
+			when = ", when reversed,"
+		}
+		if !r.okToReverse("The next patch" + when + " would create the file " + name + ",\nwhich already exists!") {
+			return nil, nil, true, false
+		}
+		out, outcomes = applier.Apply(lines, diff.Reverse(pr).Hunks)
+		return out, outcomes, false, true
+	}
 	out, outcomes = applier.Apply(lines, pr.Hunks)
 
 	if r.opts.reverse || anyApplied(outcomes) {
@@ -78,15 +90,29 @@ func (r *runner) apply(lines []string, pr diff.Patch) (out []string, outcomes []
 	if !anyApplied(revOutcomes) || anyFailed(revOutcomes) || anyAlready(revOutcomes) {
 		return out, outcomes, false, false
 	}
-	if r.opts.ignore {
-		r.p.messagef("Reversed (or previously applied) patch detected!  Skipping patch.\n")
-		return nil, nil, true, false
-	}
-	if !yes(r.p.ask("Reversed (or previously applied) patch detected!  Assume -R? ")) {
-		r.p.messagef("Skipping patch.\n")
+	if !r.okToReverse("Reversed (or previously applied) patch detected!") {
 		return nil, nil, true, false
 	}
 	return revOut, revOutcomes, false, true
+}
+
+// okToReverse writes the message of a patch which looks reversed, and
+// reports whether to apply it backwards: never with -N, which skips it,
+// otherwise when the answer to the prompt accepts it.
+func (r *runner) okToReverse(msg string) bool {
+	if r.opts.ignore {
+		r.p.messagef("%s  Skipping patch.\n", msg)
+		return false
+	}
+	prompt := "  Assume -R? "
+	if r.opts.reverse {
+		prompt = "  Ignore -R? "
+	}
+	if !yes(r.p.ask(msg + prompt)) {
+		r.p.messagef("Skipping patch.\n")
+		return false
+	}
+	return true
 }
 
 // report writes the message of the patch and its hunks, returning whether
