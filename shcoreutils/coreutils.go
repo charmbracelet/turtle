@@ -381,14 +381,17 @@ func (h *handler) runNested(ctx context.Context, build turtle.NewFunc, opts turt
 	if env == nil {
 		env = []string{}
 	}
-	stdout, stderr := opts.Stdout, opts.Stderr
+	stdin, stdout, stderr := opts.Stdin, opts.Stdout, opts.Stderr
+	if stdin == nil {
+		stdin = nullReader{}
+	}
 	if stdout == nil {
 		stdout = h.hc.Stdout
 	}
 	if stderr == nil {
 		stderr = h.hc.Stderr
 	}
-	rt := newRuntime(dir, env, opts.Stdin, stdout, stderr, h.exec)
+	rt := newRuntime(dir, env, stdin, stdout, stderr, h.exec)
 	err := build(rt).Run(ctx, opts.Args...)
 	if err == nil {
 		return 0, nil

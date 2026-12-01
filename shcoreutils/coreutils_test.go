@@ -165,6 +165,16 @@ func TestExecHandlerNestedExec(t *testing.T) {
 			t.Errorf("expected nested env overrides, got: %q", out)
 		}
 	})
+	t.Run("null stdin", func(t *testing.T) {
+		t.Parallel()
+		out, err := runScript(t, t.TempDir(), "printf '' | xargs wc -l")
+		if err != nil {
+			t.Fatalf("unexpected error: %v (output %q)", err, out)
+		}
+		if strings.TrimSpace(out) != "0" {
+			t.Errorf("expected nested stdin to read as empty, got: %q", out)
+		}
+	})
 	t.Run("builtin shadow", func(t *testing.T) {
 		t.Parallel()
 		out, err := runScript(t, t.TempDir(), "printf 'hello\\n' | xargs")
