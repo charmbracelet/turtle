@@ -142,6 +142,41 @@ func TestExecHandlerErrorNotFatal(t *testing.T) {
 	}
 }
 
+func TestExecHandlerNilStdin(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		script string
+		want   string
+	}{
+		{"sort; echo $?", "0\n"},
+		{"grep -c foo; echo $?", "0\n1\n"},
+		{"xargs echo hi", "hi\n"},
+	} {
+		t.Run(test.script, func(t *testing.T) {
+			t.Parallel()
+			var out strings.Builder
+			r, err := interp.New(
+				interp.Dir(t.TempDir()),
+				interp.StdIO(nil, &out, &out),
+				interp.ExecHandlers(New()),
+			)
+			if err != nil {
+				t.Fatalf("failed to create interpreter: %v", err)
+			}
+			program, err := syntax.NewParser().Parse(strings.NewReader(test.script), "")
+			if err != nil {
+				t.Fatalf("failed to parse: %v", err)
+			}
+			if err := r.Run(t.Context(), program); err != nil {
+				t.Fatalf("unexpected error: %v (output %q)", err, out.String())
+			}
+			if out.String() != test.want {
+				t.Errorf("got: %q, want: %q", out.String(), test.want)
+			}
+		})
+	}
+}
+
 func TestExecHandlerNestedExec(t *testing.T) {
 	t.Parallel()
 	t.Run("coreutils", func(t *testing.T) {
