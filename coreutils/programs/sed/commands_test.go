@@ -129,6 +129,26 @@ func TestRunTextCommands(t *testing.T) {
 			WantExit: 2,
 		},
 		{
+			Name:     "a command followed by another command is an error",
+			Stdin:    strings.NewReader("a\n"),
+			Args:     []string{"p p"},
+			WantErr:  "sed: extra characters after command\n",
+			WantExit: 2,
+		},
+		{
+			Name:     "a command followed by a flag-like letter is an error",
+			Stdin:    strings.NewReader("a\n"),
+			Args:     []string{"s/a/b/ x"},
+			WantErr:  "sed: unknown flag in s command: x\n",
+			WantExit: 2,
+		},
+		{
+			Name:  "a command may be followed by blanks and a comment",
+			Stdin: strings.NewReader("a\n"),
+			Args:  []string{"-n", "p   # print"},
+			Want:  "a\n",
+		},
+		{
 			Name:     "an r command with only blanks after it is an error",
 			Stdin:    strings.NewReader("a\n"),
 			Args:     []string{"1r "},

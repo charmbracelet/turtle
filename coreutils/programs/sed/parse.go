@@ -263,7 +263,25 @@ func (p *parser) command() (*command, error) {
 	default:
 		return nil, fmt.Errorf("unknown command: %c", c)
 	}
+	switch c {
+	case '=', 'd', 'D', 'g', 'G', 'h', 'H', 'l', 'n', 'N', 'p', 'P', 'q', 'Q', 'x', 'z', 'F', 's', 'y':
+		if err := p.endOfCommand(); err != nil {
+			return nil, err
+		}
+	}
 	return cmd, nil
+}
+
+// endOfCommand checks that the command just parsed is followed by blanks and
+// then by the end of the script, a newline, a semicolon, a closing brace or a
+// comment.
+func (p *parser) endOfCommand() error {
+	p.blanks()
+	switch p.peek() {
+	case 0, '\n', ';', '}', '#':
+		return nil
+	}
+	return errors.New("extra characters after command")
 }
 
 // maxAddresses returns the maximum number of addresses an editing command
@@ -638,8 +656,10 @@ func (p *parser) substArg() (*subst, error) {
 flags:
 	for p.i < len(p.s) {
 		switch c := p.s[p.i]; {
-		case c == '\n' || c == ';' || c == '}' || c == ' ' || c == '\t':
+		case c == '\n' || c == ';' || c == '}' || c == '#':
 			break flags
+		case c == ' ' || c == '\t':
+			p.i++
 		case c == 'g':
 			sub.global = true
 			p.i++

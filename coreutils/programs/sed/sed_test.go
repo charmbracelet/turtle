@@ -75,6 +75,24 @@ func TestRunSubstitute(t *testing.T) {
 			Want:  "X\n",
 		},
 		{
+			Name:  "blanks before the flags are skipped",
+			Stdin: strings.NewReader("aa\n"),
+			Args:  []string{"s/a/b/ g"},
+			Want:  "bb\n",
+		},
+		{
+			Name:  "a blank before the p flag still sets the flag",
+			Stdin: strings.NewReader("a\nb\n"),
+			Args:  []string{"-n", "s/a/X/ p"},
+			Want:  "X\n",
+		},
+		{
+			Name:  "a comment may follow the flags",
+			Stdin: strings.NewReader("aa\n"),
+			Args:  []string{"s/a/b/g# replace all"},
+			Want:  "bb\n",
+		},
+		{
 			Name:  "the i flag matches case insensitively",
 			Stdin: strings.NewReader("Aa\n"),
 			Args:  []string{"s/a/X/gi"},
