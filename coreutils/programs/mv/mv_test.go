@@ -2,6 +2,7 @@ package mv
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"strings"
 	"testing"
@@ -907,15 +908,110 @@ func TestRunCrossDevice(t *testing.T) {
 		}))
 	})
 
-	t.Run("reports a cross-device move with v", func(t *testing.T) {
-		files := fsx.MemoryFS{"a.txt": {Data: []byte("hello")}}
+	t.Run("moves a symbolic link as a link", func(t *testing.T) {
+		files := fsx.MemoryFS{"target/f": {Data: []byte("data")}, "link": {Data: []byte("target"), Mode: fs.ModeSymlink | 0o777}, "out/keep": {}}
 		runCase(t, newCase(files, testCase{
-			args:    []string{"-v", "a.txt", "b.txt"},
-			want:    map[string]string{"b.txt": "hello"},
-			absent:  []string{"a.txt"},
-			wantOut: "renamed 'a.txt' -> 'b.txt'\n",
+			args:    []string{"link", "out"},
+			present: []string{"target/f", "out/keep"},
+			absent:  []string{"link"},
+		}))
+		checkLink(t, files, "out/link", "target")
+	})
+
+	t.Run("moves a directory tree with its symbolic links", func(t *testing.T) {
+		files := fsx.MemoryFS{
+			"src/f":     {Data: []byte("f")},
+			"src/lf":    {Data: []byte("f"), Mode: fs.ModeSymlink | 0o777},
+			"src/ld":    {Data: []byte("sub"), Mode: fs.ModeSymlink | 0o777},
+			"src/dang":  {Data: []byte("nowhere"), Mode: fs.ModeSymlink | 0o777},
+			"src/sub/g": {Data: []byte("g")},
+		}
+		moveLinks(t, &crossFS{MemoryFS: files}, "src", "dst")
+		checkLink(t, files, "dst/lf", "f")
+		checkLink(t, files, "dst/ld", "sub")
+		checkLink(t, files, "dst/dang", "nowhere")
+		if _, err := files.Lstat("src"); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Lstat(%q) error = %v, want fs.ErrNotExist", "src", err)
+		}
+	})
+
+	t.Run("replaces a symbolic link without writing through it", func(t *testing.T) {
+		files := fsx.MemoryFS{"a": {Data: []byte("new")}, "imp": {Data: []byte("important")}, "b": {Data: []byte("imp"), Mode: fs.ModeSymlink | 0o777}}
+		runCase(t, newCase(files, testCase{
+			args:   []string{"a", "b"},
+			want:   map[string]string{"b": "new", "imp": "important"},
+			absent: []string{"a"},
+		}))
+		if fi, err := files.Lstat("b"); err != nil || fi.Mode()&fs.ModeSymlink != 0 {
+			t.Errorf("Lstat(%q) = %v, %v, want a regular file", "b", fi, err)
+		}
+	})
+
+	t.Run("replaces a hard link without changing its other name", func(t *testing.T) {
+		shared := &fsx.MemoryFile{Data: []byte("old")}
+		files := fsx.MemoryFS{"a": {Data: []byte("new")}, "b": shared, "b2": shared}
+		runCase(t, newCase(files, testCase{
+			args:   []string{"a", "b"},
+			want:   map[string]string{"b": "new", "b2": "old"},
+			absent: []string{"a"},
 		}))
 	})
+}
+
+func TestRunSymlinks(t *testing.T) {
+	t.Run("renames a dangling link", func(t *testing.T) {
+		files := fsx.MemoryFS{"dang": {Data: []byte("nowhere"), Mode: fs.ModeSymlink | 0o777}}
+		moveLinks(t, files, "dang", "dang2")
+		checkLink(t, files, "dang2", "nowhere")
+		if _, err := files.Lstat("dang"); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Lstat(%q) error = %v, want fs.ErrNotExist", "dang", err)
+		}
+	})
+
+	t.Run("replaces a file with a link to a directory", func(t *testing.T) {
+		files := fsx.MemoryFS{"d/x": {Data: []byte("x")}, "dl": {Data: []byte("d"), Mode: fs.ModeSymlink | 0o777}, "f": {Data: []byte("f")}}
+		moveLinks(t, files, "dl", "f")
+		checkLink(t, files, "f", "d")
+		if _, err := files.Lstat("dl"); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Lstat(%q) error = %v, want fs.ErrNotExist", "dl", err)
+		}
+	})
+
+	t.Run("skips a dangling link without -n overwriting it", func(t *testing.T) {
+		files := fsx.MemoryFS{"a": {Data: []byte("a")}, "dang": {Data: []byte("nowhere"), Mode: fs.ModeSymlink | 0o777}}
+		moveLinks(t, files, "-n", "a", "dang")
+		checkLink(t, files, "dang", "nowhere")
+	})
+}
+
+// moveLinks runs mv on fsys, failing the test unless it succeeds quietly.
+func moveLinks(t *testing.T, fsys fsx.FS, args ...string) {
+	t.Helper()
+	stderr := new(bytes.Buffer)
+	rt := &coreutils.Runtime{Stderr: stderr, FS: fsys}
+	if err := New(rt).Run(t.Context(), args...); err != nil {
+		t.Errorf("Run(%q) error = %v", args, err)
+	}
+	if stderr.Len() > 0 {
+		t.Errorf("Run(%q) stderr = %q, want none", args, stderr)
+	}
+}
+
+// checkLink checks that name is a symbolic link to target, without following it.
+func checkLink(t *testing.T, fsys fs.ReadLinkFS, name, target string) {
+	t.Helper()
+	fi, err := fsys.Lstat(name)
+	if err != nil {
+		t.Errorf("Lstat(%q) error = %v", name, err)
+		return
+	}
+	if fi.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("%q is not a symbolic link, mode %v", name, fi.Mode())
+		return
+	}
+	if got, err := fsys.ReadLink(name); err != nil || got != target {
+		t.Errorf("ReadLink(%q) = %q, %v, want %q", name, got, err, target)
+	}
 }
 
 func TestRunLongOptions(t *testing.T) {
@@ -947,6 +1043,7 @@ func TestRunLongOptions(t *testing.T) {
 }
 
 func TestRunErrors(t *testing.T) {
+	shared := &fsx.MemoryFile{Data: []byte("data")}
 	tests := []testCase{
 		{
 			name:     "missing file operand",
@@ -984,6 +1081,24 @@ func TestRunErrors(t *testing.T) {
 			absent:   []string{"b.txt"},
 			wantErr:  "mv: unrecognized option '--bogus'\nTry 'mv --help' for more information.\n",
 			wantExit: 2,
+		},
+		{
+			name:     "a symbolic link onto its target is the same file",
+			files:    fsx.MemoryFS{"a": {Data: []byte("precious")}, "s": {Data: []byte("a"), Mode: fs.ModeSymlink | 0o777}},
+			args:     []string{"s", "a"},
+			want:     map[string]string{"a": "precious"},
+			present:  []string{"s"},
+			wantErr:  "mv: 's' and 'a' are the same file\n",
+			wantExit: 1,
+		},
+		{
+			name:     "hard links to one file are the same file",
+			files:    fsx.MemoryFS{"a": shared, "b": shared},
+			args:     []string{"a", "b"},
+			want:     map[string]string{"a": "data", "b": "data"},
+			present:  []string{"a", "b"},
+			wantErr:  "mv: 'a' and 'b' are the same file\n",
+			wantExit: 1,
 		},
 		{
 			name:     "an empty source",

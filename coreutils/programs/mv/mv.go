@@ -31,6 +31,7 @@ import (
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
+	"charm.land/turtle/fsx"
 )
 
 // Prog is the mv core utility.
@@ -118,27 +119,27 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 // ready to be reported; errSkipped is returned when a move was declined
 // through -n, -u or -i.
 func (p *Prog) moveEntry(ctx context.Context, e fsop.Pair, opts options) error {
-	fi, err := fs.Stat(p.FS, e.Src)
+	fi, err := p.FS.Lstat(e.Src)
 	if err != nil {
 		return fmt.Errorf("cannot stat '%s': %v", e.SrcName, patherr.Unwrap(err))
 	}
-	if e.Src == e.Dst {
+	dfi, derr := p.FS.Lstat(e.Dst)
+	if derr == nil && p.sameEntry(e, fi, dfi) {
 		return fmt.Errorf("'%s' and '%s' are the same file", e.SrcName, e.DstName)
 	}
 	if fi.IsDir() && strings.HasPrefix(e.Dst, e.Src+"/") {
 		return fmt.Errorf("cannot move a directory, '%s', into itself, '%s'", e.SrcName, e.DstName)
 	}
 
-	dfi, err := fs.Stat(p.FS, e.Dst)
 	switch {
-	case err == nil && dfi.IsDir() && !fi.IsDir():
+	case derr == nil && dfi.IsDir() && !fi.IsDir():
 		return fmt.Errorf("cannot overwrite directory '%s' with non-directory '%s'", e.DstName, e.SrcName)
-	case err == nil && !dfi.IsDir() && fi.IsDir():
+	case derr == nil && !dfi.IsDir() && fi.IsDir():
 		return fmt.Errorf("cannot overwrite non-directory '%s' with directory '%s'", e.DstName, e.SrcName)
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("cannot stat '%s': %v", e.DstName, patherr.Unwrap(err))
+	case derr != nil && !errors.Is(derr, fs.ErrNotExist):
+		return fmt.Errorf("cannot stat '%s': %v", e.DstName, patherr.Unwrap(derr))
 	}
-	if err == nil {
+	if derr == nil {
 		switch {
 		case opts.clobber == clobberSkip:
 			return errSkipped
@@ -165,12 +166,39 @@ func (p *Prog) moveEntry(ctx context.Context, e fsop.Pair, opts options) error {
 	return nil
 }
 
+// sameEntry reports whether the source and the existing destination name the
+// same file: the same entry, or a symbolic link to the other one, which is
+// only the case when both resolve to existing files.
+func (p *Prog) sameEntry(e fsop.Pair, fi, dfi fs.FileInfo) bool {
+	if e.Src == e.Dst || sameFile(fi, dfi) {
+		return true
+	}
+	if _, err := fs.Stat(p.FS, e.Src); err != nil {
+		return false
+	}
+	if _, err := fs.Stat(p.FS, e.Dst); err != nil {
+		return false
+	}
+	return fsop.ResolveSymlinks(p.FS, e.Src) == fsop.ResolveSymlinks(p.FS, e.Dst)
+}
+
+// sameFile reports whether two file informations describe the same entry,
+// comparing the entries of the memory file system, and the device and inode
+// numbers of the operating system ones.
+func sameFile(a, b fs.FileInfo) bool {
+	if ma, ok := a.Sys().(*fsx.MemoryFile); ok {
+		mb, ok := b.Sys().(*fsx.MemoryFile)
+		return ok && ma == mb
+	}
+	return os.SameFile(a, b)
+}
+
 // moveAcross moves a file between file systems, where renaming doesn't work:
 // the file, or hierarchy rooted at it, is duplicated with its mode and times
 // over the destination, and the source is removed. An existing destination is
 // replaced, except for a directory holding entries, which stays.
 func (p *Prog) moveAcross(ctx context.Context, e fsop.Pair, fi fs.FileInfo) error {
-	dfi, err := fs.Stat(p.FS, e.Dst)
+	dfi, err := p.FS.Lstat(e.Dst)
 	switch {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("cannot stat '%s': %v", e.DstName, patherr.Unwrap(err))
@@ -182,6 +210,10 @@ func (p *Prog) moveAcross(ctx context.Context, e fsop.Pair, fi fs.FileInfo) erro
 		if len(entries) > 0 {
 			return fmt.Errorf("cannot remove '%s': directory not empty", e.DstName)
 		}
+	case err == nil:
+		if err := p.FS.Remove(e.Dst); err != nil {
+			return fmt.Errorf("cannot remove '%s': %v", e.DstName, patherr.Unwrap(err))
+		}
 	}
 	if err := p.copyEntry(ctx, e, fi); err != nil {
 		return err
@@ -192,13 +224,29 @@ func (p *Prog) moveAcross(ctx context.Context, e fsop.Pair, fi fs.FileInfo) erro
 	return nil
 }
 
-// copyEntry duplicates a file, or the hierarchy rooted at a directory, at the
-// destination, with the mode and times of the source.
+// copyEntry duplicates a symbolic link, a file, or the hierarchy rooted at a
+// directory, at the destination, with the mode and times of the source. A
+// symbolic link is duplicated as a link to the same target.
 func (p *Prog) copyEntry(ctx context.Context, e fsop.Pair, fi fs.FileInfo) error {
-	if fi.IsDir() {
+	switch {
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return p.copySymlink(e)
+	case fi.IsDir():
 		return p.copyDir(ctx, e, fi)
 	}
 	return p.copyFile(ctx, e, fi)
+}
+
+// copySymlink duplicates a symbolic link with the same target.
+func (p *Prog) copySymlink(e fsop.Pair) error {
+	target, err := p.FS.ReadLink(e.Src)
+	if err != nil {
+		return fmt.Errorf("cannot read link '%s': %v", e.SrcName, patherr.Unwrap(err))
+	}
+	if err := p.FS.Symlink(target, e.Dst); err != nil {
+		return fmt.Errorf("cannot create symbolic link '%s' to '%s': %v", e.DstName, target, patherr.Unwrap(err))
+	}
+	return nil
 }
 
 // copyDir duplicates a directory hierarchy. The directory is created with
@@ -272,7 +320,7 @@ func (p *Prog) copyFile(ctx context.Context, e fsop.Pair, fi fs.FileInfo) error 
 // first. An entry that vanished on its own, as an emptied implicit directory
 // does, is taken as removed.
 func (p *Prog) removeTree(ctx context.Context, name string) error {
-	if fi, err := fs.Stat(p.FS, name); err == nil && fi.IsDir() {
+	if fi, err := p.FS.Lstat(name); err == nil && fi.IsDir() {
 		entries, err := fs.ReadDir(p.FS, name)
 		if err != nil {
 			return err
