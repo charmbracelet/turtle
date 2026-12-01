@@ -524,12 +524,12 @@ func TestRunErrors(t *testing.T) {
 			WantExit: 1,
 		},
 		{
-			Name:     "options are not parsed after an operand",
+			Name:     "an option after the file is invalid",
 			FS:       fsx.MemoryFS{"a.txt": {Data: []byte("a")}},
 			Args:     []string{"a.txt", "-x"},
-			Absent:   []string{"a.txt"},
-			WantErr:  "rm: -x: file does not exist\n",
-			WantExit: 1,
+			Present:  []string{"a.txt"},
+			WantErr:  "rm: invalid option -- 'x'\nTry 'rm --help' for more information.\n",
+			WantExit: 2,
 		},
 	}
 

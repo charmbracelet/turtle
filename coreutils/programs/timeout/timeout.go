@@ -58,7 +58,7 @@ var longOptions = map[string]rune{
 }
 
 // optSet describes the options of timeout.
-var optSet = getopt.Set{Valued: "ks", Long: longOptions}
+var optSet = getopt.Set{Valued: "ks", InOrder: true, Long: longOptions}
 
 // usage describes the options of timeout.
 const usage = `Usage: timeout [OPTION] DURATION COMMAND [ARG]...

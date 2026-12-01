@@ -203,10 +203,18 @@ func TestRunAppend(t *testing.T) {
 			WantFiles: map[string]string{"new.txt": "hello\n"},
 		},
 		{
+			Name:      "an option after the output file appends",
+			Stdin:     strings.NewReader("more\n"),
+			FS:        testFS(),
+			Args:      []string{"out.txt", "-a"},
+			Want:      "more\n",
+			WantFiles: map[string]string{"out.txt": "old contents\nmore\n", "-a": "dash-a\n"},
+		},
+		{
 			Name:  "a appends to multiple files",
 			Stdin: strings.NewReader("more\n"),
 			FS:    testFS(),
-			Args:  []string{"-a", "out.txt", "-a"},
+			Args:  []string{"-a", "out.txt", "--", "-a"},
 			Want:  "more\n",
 			WantFiles: map[string]string{
 				"out.txt": "old contents\nmore\n",
@@ -259,14 +267,14 @@ func TestRunOptions(t *testing.T) {
 			WantFiles: map[string]string{"-i": "hello\n"},
 		},
 		{
-			Name:  "options are not parsed after the first operand",
+			Name:  "options after the output file are parsed",
 			Stdin: strings.NewReader("hello\n"),
 			FS:    testFS(),
 			Args:  []string{"new.txt", "-a"},
 			Want:  "hello\n",
 			WantFiles: map[string]string{
 				"new.txt": "hello\n",
-				"-a":      "hello\n",
+				"-a":      "dash-a\n",
 			},
 		},
 		{

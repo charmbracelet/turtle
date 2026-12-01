@@ -325,12 +325,11 @@ func TestRunFiles(t *testing.T) {
 			Want: "z       w\n",
 		},
 		{
-			Name:     "options are not parsed after the first operand",
+			Name:     "an option after the file is invalid",
 			FS:       testFS(),
 			Args:     []string{"tabs.txt", "-x"},
-			Want:     "        foo\nbar     baz\n",
-			WantErr:  "expand: -x: file does not exist\n",
-			WantExit: 1,
+			WantErr:  "expand: invalid option -- 'x'\nTry 'expand --help' for more information.\n",
+			WantExit: 2,
 		},
 		{
 			Name:     "a missing file doesn't stop the other files",

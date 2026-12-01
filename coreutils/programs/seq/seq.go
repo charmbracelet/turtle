@@ -364,7 +364,7 @@ var longOptions = map[string]rune{
 }
 
 // optSet describes the options of seq.
-var optSet = getopt.Set{Valued: "fs", Long: longOptions}
+var optSet = getopt.Set{Valued: "fs", InOrder: true, Long: longOptions}
 
 // settings holds what a run of seq selects.
 type settings struct {

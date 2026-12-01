@@ -312,7 +312,7 @@ type options struct {
 
 // optSet describes the options of find. It holds no short options, since
 // the -H, -L and -P options are parsed by parseFlags, before the paths.
-var optSet = getopt.Set{}
+var optSet = getopt.Set{InOrder: true}
 
 // usage describes the options and primaries of find.
 const usage = `Usage: find [-H] [-L] [-P] [-Olevel] [-D debug-features] [path...]

@@ -703,11 +703,10 @@ func TestRunFlags(t *testing.T) {
 			wantLinks: map[string]string{"b.txt": "a.txt"},
 		},
 		{
-			name:     "options after an operand are operands",
-			files:    fsx.MemoryFS{"a.txt": {Data: []byte("hello")}},
-			args:     []string{"a.txt", "-s"},
-			want:     map[string]string{"-s": "hello"},
-			wantSame: map[string]string{"-s": "a.txt"},
+			name:  "options after an operand are parsed",
+			files: fsx.MemoryFS{"a.txt": {Data: []byte("hello")}},
+			args:  []string{"a.txt", "-s", "b.txt"},
+			want:  map[string]string{"b.txt": "hello"},
 		},
 		{
 			name:     "a double dash ends option parsing",

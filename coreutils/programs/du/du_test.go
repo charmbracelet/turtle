@@ -547,12 +547,10 @@ func TestRunUsage(t *testing.T) {
 			Want: "4 tree/sub\n7 tree\n",
 		},
 		{
-			Name:     "options stop at the first operand",
-			FS:       tree,
-			Args:     []string{"-k", "tree", "-a"},
-			Want:     "2 tree/sub\n4 tree\n",
-			WantErr:  "du: cannot access '-a': file does not exist\n",
-			WantExit: 1,
+			Name: "an option after the operand is parsed",
+			FS:   tree,
+			Args: []string{"-k", "tree", "-a"},
+			Want: "1 tree/a\n1 tree/b\n2 tree/sub/c\n2 tree/sub\n4 tree\n",
 		},
 	})
 }

@@ -74,7 +74,7 @@ type options struct {
 }
 
 // optSet describes the options of unzip.
-var optSet = getopt.Set{Valued: "d", Collect: "x", Permute: true}
+var optSet = getopt.Set{Valued: "d", Collect: "x"}
 
 // usage describes the options of unzip.
 const usage = `Usage: unzip [OPTION]... FILE[.zip] [MEMBER]... [-x PATTERN]... [-d DIR]

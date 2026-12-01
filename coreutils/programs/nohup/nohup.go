@@ -32,7 +32,7 @@ func New(rt *coreutils.Runtime) coreutils.Program {
 
 // optSet describes the options of nohup, which takes none of its own: only
 // the standard --help and --version, before the utility operand.
-var optSet = getopt.Set{}
+var optSet = getopt.Set{InOrder: true}
 
 // usage describes the options of nohup.
 const usage = `Usage: nohup COMMAND [ARG]...

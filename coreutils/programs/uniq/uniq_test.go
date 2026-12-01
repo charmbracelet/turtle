@@ -484,11 +484,11 @@ func TestRunOperands(t *testing.T) {
 			Want: "p\n",
 		},
 		{
-			Name:      "options are not parsed after the first operand",
-			FS:        testFS(),
-			Args:      []string{"dups.txt", "-c"},
-			Want:      "",
-			WantFiles: map[string]string{"-c": "a\nb\nc\na\n"},
+			Name:   "an option after the input file counts the lines",
+			FS:     testFS(),
+			Args:   []string{"dups.txt", "-c"},
+			Want:   "      2 a\n      3 b\n      1 c\n      1 a\n",
+			Absent: []string{"-c"},
 		},
 		{
 			Name:     "an extra operand",

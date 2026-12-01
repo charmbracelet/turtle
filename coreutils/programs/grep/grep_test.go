@@ -94,6 +94,12 @@ func TestRun(t *testing.T) {
 			want:  "(standard input):foo\na:foo\n",
 		},
 		{
+			name:  "recursive options after the pattern and directory",
+			args:  []string{"foo", ".", "-r", "--include=*.go"},
+			files: fsx.MemoryFS{"a.go": {Data: []byte("foo\n")}, "b.txt": {Data: []byte("foo\n")}},
+			want:  "./a.go:foo\n",
+		},
+		{
 			name:  "dash dash ends the options",
 			args:  []string{"--", "-v"},
 			stdin: bytes.NewBufferString("-v\nfoo\n"),

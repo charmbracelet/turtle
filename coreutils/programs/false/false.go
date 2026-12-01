@@ -29,7 +29,7 @@ Exit with a status code indicating failure.
 // As the GNU manual puts it, false always exits unsuccessfully, even when
 // invoked with --help or --version.
 func (p *Prog) Run(_ context.Context, args ...string) error {
-	if done, err := stdopts.Check(p.Runtime, "false", usage, getopt.Set{}, args); done {
+	if done, err := stdopts.Check(p.Runtime, "false", usage, getopt.Set{InOrder: true}, args); done {
 		if err != nil {
 			return err
 		}

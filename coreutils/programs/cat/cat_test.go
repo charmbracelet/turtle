@@ -168,10 +168,10 @@ func TestRunOptions(t *testing.T) {
 			Want: "dash-u\n",
 		},
 		{
-			Name: "options are not parsed after the first operand",
+			Name: "an option after the file is parsed",
 			FS:   testFS(),
 			Args: []string{"a.txt", "-u"},
-			Want: "alpha\ndash-u\n",
+			Want: "alpha\n",
 		},
 	}
 

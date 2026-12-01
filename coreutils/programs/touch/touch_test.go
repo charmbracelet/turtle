@@ -1049,10 +1049,10 @@ func TestParseFlags(t *testing.T) {
 			wantFiles: []string{"-"},
 		},
 		{
-			name:      "options stop at the first operand",
+			name:      "options after an operand are parsed",
 			args:      []string{"file.txt", "-a"},
-			wantOpts:  options{access: true, modify: true},
-			wantFiles: []string{"file.txt", "-a"},
+			wantOpts:  options{access: true},
+			wantFiles: []string{"file.txt"},
 		},
 		{
 			name:      "a double dash ends the options",

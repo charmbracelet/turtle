@@ -168,10 +168,10 @@ func TestRun(t *testing.T) {
 				"0000040 040501 040501 040501 040501\n0000050\n",
 		},
 		{
-			name:  "an operand which looks like an option stays one",
-			args:  []string{"a", "-w"},
-			files: fsx.MemoryFS{"a": {Data: []byte{1}}, "-w": {Data: []byte{2}}},
-			want:  "0000000 001001\n0000002\n",
+			name:  "a width option after an operand is parsed",
+			args:  []string{"a", "-w2"},
+			files: fsx.MemoryFS{"a": {Data: []byte{1}}},
+			want:  "0000000 000001\n0000001\n",
 		},
 		{
 			name:  "an operand after -- stays one",

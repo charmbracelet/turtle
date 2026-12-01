@@ -35,7 +35,7 @@ func New(rt *coreutils.Runtime) coreutils.Program {
 // when the evaluation fails, like on an out of range numeric result or a
 // failed write.
 func (p *Prog) Run(ctx context.Context, args ...string) error {
-	if done, err := stdopts.Check(p.Runtime, "expr", usage, getopt.Set{}, args); done {
+	if done, err := stdopts.Check(p.Runtime, "expr", usage, getopt.Set{InOrder: true}, args); done {
 		return err
 	}
 	if err := ctx.Err(); err != nil {

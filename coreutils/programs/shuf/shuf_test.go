@@ -816,12 +816,10 @@ func TestRunOptionForms(t *testing.T) {
 		onceCase(t, test)
 	})
 
-	t.Run("options stop at the first operand", func(t *testing.T) {
+	t.Run("options after the file are parsed", func(t *testing.T) {
 		test := testutil.Case{
-			FS:       testFS(),
-			Args:     []string{"names.txt", "-z"},
-			WantErr:  "shuf: extra operand '-z'\nTry 'shuf --help' for more information.\n",
-			WantExit: 1,
+			FS:   testFS(),
+			Args: []string{"names.txt", "-n", "0", "-z"},
 		}
 		onceCase(t, test)
 	})

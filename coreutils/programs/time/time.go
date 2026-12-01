@@ -103,7 +103,7 @@ var longOptions = map[string]rune{
 }
 
 // optSet describes the options of time.
-var optSet = getopt.Set{Valued: "fo", Long: longOptions}
+var optSet = getopt.Set{Valued: "fo", InOrder: true, Long: longOptions}
 
 // usage describes the options of time.
 const usage = `Usage: time [OPTION]... COMMAND [ARG]...

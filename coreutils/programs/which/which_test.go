@@ -625,8 +625,8 @@ func TestRun(t *testing.T) {
 				want:    filepath.Join(dir1, "--version") + "\n",
 			},
 			{
-				name:     "an operand after a command is not an option",
-				args:     []string{"foo", "--help"},
+				name:     "an operand after -- is not an option",
+				args:     []string{"--", "foo", "--help"},
 				environ:  environ,
 				want:     filepath.Join(dir1, "foo") + "\n",
 				wantErr:  "which: no --help in (" + pathList + ")\n",

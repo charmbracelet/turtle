@@ -41,7 +41,7 @@ var longOptions = map[string]rune{
 }
 
 // optSet describes the options of nice.
-var optSet = getopt.Set{Valued: "n", Long: longOptions}
+var optSet = getopt.Set{Valued: "n", InOrder: true, Long: longOptions}
 
 // usage describes the options of nice.
 const usage = `Usage: nice [OPTION] [COMMAND [ARG]...]
