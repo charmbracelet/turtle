@@ -351,6 +351,14 @@ func TestRunErrors(t *testing.T) {
 			WantErr:  "split: -: boom\n",
 			WantExit: 1,
 		},
+		{
+			Name:      "input named like an output piece is kept",
+			FS:        fsx.MemoryFS{"xaa": {Data: []byte("1\n2\n3\n")}},
+			Args:      []string{"-l", "1", "xaa"},
+			WantErr:   "split: 'xaa' would overwrite input; aborting\n",
+			WantExit:  1,
+			WantFiles: map[string]string{"xaa": "1\n2\n3\n"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.Name, func(t *testing.T) {

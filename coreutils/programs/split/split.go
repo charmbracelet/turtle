@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"strconv"
 	"strings"
 
@@ -26,6 +28,7 @@ import (
 	"charm.land/turtle/coreutils/internal/sizeparse"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/textutil"
+	"charm.land/turtle/fsx"
 )
 
 // Prog is the split core utility.
@@ -68,10 +71,15 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		stdopts.Errorf(p.Runtime, "split", "no file system available")
 		return &coreutils.ExitError{Code: 1}
 	}
+	var inputInfo fs.FileInfo
+	if in := input.New(name); !in.Stdin {
+		// A missing input is reported when it's opened.
+		inputInfo, _ = fs.Stat(p.FS, p.FsName(name))
+	}
 	w := &pieceWriter{
 		ctx: ctx, rt: p.Runtime, prefix: prefix, suffixLen: opts.suffixLen,
 		numeric: opts.numeric, hex: opts.hex, from: opts.from, count: opts.from,
-		addSuffix: opts.addSuffix,
+		addSuffix: opts.addSuffix, input: inputInfo,
 	}
 	if len(coreutils.FsBase(prefix))+opts.suffixLen+len(opts.addSuffix) > nameMax {
 		stdopts.Errorf(p.Runtime, "split", "%s: file name too long", w.nextName())
@@ -131,6 +139,7 @@ type pieceWriter struct {
 	count     int64 // the suffix number of the current piece
 	file      io.WriteCloser
 	name      string
+	input     fs.FileInfo // nil for the standard input
 }
 
 // errSuffixesExhausted signals that no more suffixes can be formed.
@@ -182,6 +191,9 @@ func (w *pieceWriter) open() error {
 		return errSuffixesExhausted
 	}
 	name := w.nextName()
+	if fi, err := fs.Stat(w.rt.FS, w.rt.FsName(name)); err == nil && sameFile(fi, w.input) {
+		return &overwriteError{name: name}
+	}
 	f, err := output.Create(w.rt, w.ctx, name)
 	if err != nil {
 		return &writeError{name: name, err: err}
@@ -263,7 +275,8 @@ func splitLines(ctx context.Context, r io.Reader, w *pieceWriter, n int64) error
 // writing a piece: the record callbacks only return write errors.
 func readSide(err error) error {
 	var writeErr *writeError
-	if errors.As(err, &writeErr) || errors.Is(err, errSuffixesExhausted) {
+	var overwriteErr *overwriteError
+	if errors.As(err, &writeErr) || errors.As(err, &overwriteErr) || errors.Is(err, errSuffixesExhausted) {
 		return err
 	}
 	return &readError{err: err}
@@ -837,6 +850,32 @@ func (e *readError) Error() string {
 // Unwrap implements the interface to make readError unwrapable.
 func (e *readError) Unwrap() error {
 	return e.err
+}
+
+// overwriteError reports an output piece named like the input file, which
+// would truncate the input before it's read.
+type overwriteError struct {
+	name string
+}
+
+// Error implements the error interface.
+func (e *overwriteError) Error() string {
+	return fmt.Sprintf("'%s' would overwrite input; aborting", e.name)
+}
+
+// sameFile reports whether two stat results describe the same file. The
+// memory file system shares entries between links, while the operating system
+// one compares their device and inode numbers.
+func sameFile(a, b fs.FileInfo) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	if os.SameFile(a, b) {
+		return true
+	}
+	ma, aok := a.Sys().(*fsx.MemoryFile)
+	mb, bok := b.Sys().(*fsx.MemoryFile)
+	return aok && bok && ma == mb
 }
 
 // writeError marks an error as coming from writing to an output file.
