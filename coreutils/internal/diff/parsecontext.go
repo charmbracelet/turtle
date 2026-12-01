@@ -148,9 +148,6 @@ func parseContextHunk(s *scanner) (Hunk, error) {
 			return h, malformed(n, "unexpected line in the old part of the hunk")
 		}
 	}
-	if wantOld >= 0 && len(h.Old) != wantOld {
-		return h, malformed(n, "old part line count doesn't match its range")
-	}
 
 	to, wantNew, err := parseContextRange(body, n)
 	if err != nil {
@@ -184,9 +181,6 @@ func parseContextHunk(s *scanner) (Hunk, error) {
 			h.New[len(h.New)-1].NoNewline = true
 		}
 	}
-	if wantNew >= 0 && len(h.New) != wantNew {
-		return h, malformed(n, "new part line count doesn't match its range")
-	}
 	// The marker of the last line can trail the new part.
 	if line, n, ok := s.peek(0); ok && strings.HasPrefix(line, "\\") {
 		s.next()
@@ -195,7 +189,33 @@ func parseContextHunk(s *scanner) (Hunk, error) {
 		}
 		h.New[len(h.New)-1].NoNewline = true
 	}
+	// diff leaves out the old part of a hunk that only inserts lines, and
+	// the new part of one that only deletes lines, as they would just repeat
+	// the context lines of the other part.
+	switch {
+	case len(h.Old) == 0:
+		h.Old = contextLines(h.New)
+	case len(h.New) == 0:
+		h.New = contextLines(h.Old)
+	}
+	if wantOld >= 0 && len(h.Old) != wantOld {
+		return h, malformed(n, "old part line count doesn't match its range")
+	}
+	if wantNew >= 0 && len(h.New) != wantNew {
+		return h, malformed(n, "new part line count doesn't match its range")
+	}
 	return h, nil
+}
+
+// contextLines returns the context lines of one part of a hunk.
+func contextLines(part []HunkLine) []HunkLine {
+	var lines []HunkLine
+	for _, l := range part {
+		if l.Kind == ContextLine {
+			lines = append(lines, l)
+		}
+	}
+	return lines
 }
 
 // isNewRange reports whether the line is the "--- N,M ----" range that ends
