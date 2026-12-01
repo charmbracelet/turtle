@@ -946,10 +946,28 @@ func TestRunFiles(t *testing.T) {
 			Want: "",
 		},
 		{
-			Name: "a missing last newline is kept",
+			Name: "a missing last newline is completed before the next file",
 			FS:   stringsFS(map[string]string{"a.txt": "a", "b.txt": "b\n"}),
 			Args: []string{"", "a.txt", "b.txt"},
-			Want: "ab\n",
+			Want: "a\nb\n",
+		},
+		{
+			Name:  "appended text completes a missing last newline",
+			Stdin: strings.NewReader("a"),
+			Args:  []string{"$a foo"},
+			Want:  "a\nfoo\n",
+		},
+		{
+			Name:  "p completes a missing last newline before its copy",
+			Stdin: strings.NewReader("a"),
+			Args:  []string{"p"},
+			Want:  "a\na",
+		},
+		{
+			Name:  "P ends its line when the pattern space has more lines",
+			Stdin: strings.NewReader("a\nb"),
+			Args:  []string{"$!N;P;D"},
+			Want:  "a\nb",
 		},
 		{
 			Name:  "- is the standard input",

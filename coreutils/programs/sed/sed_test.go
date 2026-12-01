@@ -1093,6 +1093,14 @@ func TestRunInPlace(t *testing.T) {
 			},
 		},
 		{
+			Name: "appended text completes a missing trailing newline",
+			FS:   stringsFS(map[string]string{"f": "a\nb"}),
+			Args: []string{"-i", "$a foo", "f"},
+			WantFiles: map[string]string{
+				"f": "a\nb\nfoo\n",
+			},
+		},
+		{
 			Name: "a suffix preserves the original contents",
 			FS:   stringsFS(map[string]string{"f.txt": "a\n"}),
 			Args: []string{"-i.bak", "s/a/b/", "f.txt"},
