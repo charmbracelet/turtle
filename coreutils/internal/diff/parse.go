@@ -108,9 +108,10 @@ func parseUnifiedPatch(s *scanner) (*Patch, error) {
 
 // isBodyLine reports whether the line would belong to a hunk body, which
 // makes it an error outside one: a line starting with a space, a plus, a
-// newline marker, or a dash that isn't the next file headers.
+// newline marker, or a dash that isn't the next file headers or the "-- "
+// signature separator of a mail.
 func isBodyLine(line string, s *scanner) bool {
-	if line == "" {
+	if line == "" || line == "-- " {
 		return false
 	}
 	switch line[0] {
