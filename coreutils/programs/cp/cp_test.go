@@ -1396,6 +1396,119 @@ func TestRunDanglingDestination(t *testing.T) {
 	}
 }
 
+func TestRunSameFile(t *testing.T) {
+	hard := &fsx.MemoryFile{Data: []byte("x")}
+	tests := []testCase{
+		{
+			Name:      "a link to the source is refused as a destination",
+			Files:     fsx.MemoryFS{"a.txt": {Data: []byte("x")}, "l": link("a.txt")},
+			Args:      []string{"a.txt", "l"},
+			WantErr:   "cp: 'a.txt' and 'l' are the same file\n",
+			WantExit:  1,
+			WantFiles: map[string]string{"a.txt": "x"},
+		},
+		{
+			Name:      "a hard link to the source is refused",
+			Files:     fsx.MemoryFS{"a.txt": hard, "b.txt": hard},
+			Args:      []string{"a.txt", "b.txt"},
+			WantErr:   "cp: 'a.txt' and 'b.txt' are the same file\n",
+			WantExit:  1,
+			WantFiles: map[string]string{"a.txt": "x"},
+		},
+		{
+			Name:      "-P copies a link onto its target as the same file",
+			Files:     fsx.MemoryFS{"a.txt": {Data: []byte("x")}, "l": link("a.txt")},
+			Args:      []string{"-P", "l", "a.txt"},
+			WantErr:   "cp: 'l' and 'a.txt' are the same file\n",
+			WantExit:  1,
+			WantFiles: map[string]string{"a.txt": "x"},
+		},
+		{
+			Name:      "-a copies a link onto its target as the same file",
+			Files:     fsx.MemoryFS{"a.txt": {Data: []byte("x")}, "l": link("a.txt")},
+			Args:      []string{"-a", "l", "a.txt"},
+			WantErr:   "cp: 'l' and 'a.txt' are the same file\n",
+			WantExit:  1,
+			WantFiles: map[string]string{"a.txt": "x"},
+		},
+		{
+			Name:      "-r copies a link onto its target as the same file",
+			Files:     fsx.MemoryFS{"a.txt": {Data: []byte("x")}, "l": link("a.txt")},
+			Args:      []string{"-r", "l", "a.txt"},
+			WantErr:   "cp: 'l' and 'a.txt' are the same file\n",
+			WantExit:  1,
+			WantFiles: map[string]string{"a.txt": "x"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.Name, func(t *testing.T) {
+			runCase(t, test)
+		})
+	}
+}
+
+func TestRunSameFileSystemFS(t *testing.T) {
+	tests := []struct {
+		Name  string
+		Setup func(dir string) error
+		Args  []string
+	}{
+		{
+			Name: "a hard link to the source is refused",
+			Setup: func(dir string) error {
+				return os.Link(filepath.Join(dir, "a.txt"), filepath.Join(dir, "b.txt"))
+			},
+			Args: []string{"a.txt", "b.txt"},
+		},
+		{
+			Name: "a link to the source is refused as a destination",
+			Setup: func(dir string) error {
+				return os.Symlink("a.txt", filepath.Join(dir, "l"))
+			},
+			Args: []string{"a.txt", "l"},
+		},
+		{
+			Name: "-P copies a link onto its target as the same file",
+			Setup: func(dir string) error {
+				return os.Symlink("a.txt", filepath.Join(dir, "l"))
+			},
+			Args: []string{"-P", "l", "a.txt"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.Name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := test.Setup(dir); err != nil {
+				t.Skipf("links aren't supported here: %v", err)
+			}
+
+			stderr := new(bytes.Buffer)
+			rt := &coreutils.Runtime{
+				Stdout:     io.Discard,
+				Stderr:     stderr,
+				FS:         fsx.SystemFS(dir),
+				WorkingDir: dir,
+			}
+			err := New(rt).Run(t.Context(), test.Args...)
+			if code := testutil.ExitCode(t, err); code != 1 {
+				t.Errorf("Run() exit code = %d, want 1 (error = %v)", code, err)
+			}
+			if !strings.Contains(stderr.String(), "are the same file") {
+				t.Errorf("Run() stderr = %q, want a same file error", stderr.String())
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "a.txt"))
+			if err != nil || string(got) != "x" {
+				t.Errorf("ReadFile(a.txt) = %q, %v, want %q", got, err, "x")
+			}
+		})
+	}
+}
+
 func TestRunSymlinksSystemFS(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o644); err != nil {
