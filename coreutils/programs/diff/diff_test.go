@@ -389,6 +389,17 @@ func TestRunFormats(t *testing.T) {
 			Args: []string{"-u", "m1.txt", "m1.txt"},
 		},
 		{
+			Name: "identical files in the merged format",
+			FS:   formatFS(),
+			Args: []string{"-DX", "m1.txt", "m1.txt"},
+			Want: "1\n2\n3\n",
+		},
+		{
+			Name: "identical files in the merged format with brief",
+			FS:   formatFS(),
+			Args: []string{"-q", "-DX", "m1.txt", "m1.txt"},
+		},
+		{
 			Name:     "binary files in the unified format",
 			FS:       testFS(),
 			Args:     []string{"-u", "bin1", "bin2"},
@@ -465,6 +476,25 @@ func TestRunFormatsStandardInput(t *testing.T) {
 	if tail := got[strings.Index(got, "@@"):]; tail != want {
 		t.Errorf("Run() hunks = %q, want %q", tail, want)
 	}
+}
+
+func TestRunStandardInputBoth(t *testing.T) {
+	tests := []testutil.Case{
+		{
+			Name:  "identical standard inputs",
+			FS:    formatFS(),
+			Stdin: strings.NewReader("a\nb\n"),
+			Args:  []string{"-", "-"},
+		},
+		{
+			Name:  "standard inputs in the merged format",
+			FS:    formatFS(),
+			Stdin: strings.NewReader("a\nb\n"),
+			Args:  []string{"-DX", "-", "-"},
+			Want:  "a\nb\n",
+		},
+	}
+	testutil.Run(t, New, tests)
 }
 
 func TestRunRecursive(t *testing.T) {
