@@ -246,7 +246,7 @@ func (r *runner) target(pr diff.Patch, operand string) (path, name string, err e
 		return p.resolvePath(operand, r.opts), operand, nil
 	}
 	for _, header := range []string{pr.From, pr.To, pr.Index} {
-		if header == "" {
+		if header == "" || header == "/dev/null" {
 			continue
 		}
 		stripped := stripName(header, r.opts.strip)

@@ -407,6 +407,31 @@ func TestRunCreateDelete(t *testing.T) {
 		checkFile(t, fsys, "new.txt", "hello\n")
 	})
 
+	t.Run("a file named null left alone by a new file", func(t *testing.T) {
+		fsys := fsx.MemoryFS{"null": {Data: []byte("keep\n")}}
+		testutil.Once(t, New, testutil.Case{
+			Name:    "creation beside null",
+			Stdin:   strings.NewReader("--- /dev/null\n+++ new.txt\n@@ -0,0 +1 @@\n+hello\n"),
+			FS:      fsys,
+			WantErr: "patching file new.txt\n",
+		})
+		checkFile(t, fsys, "new.txt", "hello\n")
+		checkFile(t, fsys, "null", "keep\n")
+	})
+
+	t.Run("a new file from /dev/null with -p0", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.Once(t, New, testutil.Case{
+			Name:      "creation with -p0",
+			Stdin:     strings.NewReader("--- /dev/null\n+++ new.txt\n@@ -0,0 +1 @@\n+hello\n"),
+			FS:        fsx.SystemFS(dir),
+			Dir:       dir,
+			Args:      []string{"-p0"},
+			WantErr:   "patching file new.txt\n",
+			WantFiles: map[string]string{"new.txt": "hello\n"},
+		})
+	})
+
 	t.Run("a file taken away to /dev/null", func(t *testing.T) {
 		fsys := fsx.MemoryFS{"f": {Data: []byte("1\n2\n3\n")}}
 		testutil.Once(t, New, testutil.Case{
