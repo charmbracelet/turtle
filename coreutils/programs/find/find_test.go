@@ -61,9 +61,22 @@ func TestRun(t *testing.T) {
 			wantCode: 1,
 		},
 		{
-			name:     "paths must precede the expression",
-			args:     []string{"-print"},
-			wantErr:  "find: paths must precede expression: '-print'\nTry 'find --help' for more information.\n",
+			name:  "expression without a path defaults to the working directory",
+			args:  []string{"-print"},
+			files: fsx.MemoryFS{"a": {}},
+			want:  ".\n./a\n",
+		},
+		{
+			name:  "parenthesized expression without a path",
+			args:  []string{"(", "-name", "a", ")"},
+			files: fsx.MemoryFS{"a": {}, "b": {}},
+			want:  "./a\n",
+		},
+		{
+			name:     "path after the expression",
+			args:     []string{"-name", "a", "dir"},
+			files:    fsx.MemoryFS{"dir": {}},
+			wantErr:  "find: paths must precede expression: 'dir'\nTry 'find --help' for more information.\n",
 			wantCode: 1,
 		},
 		{

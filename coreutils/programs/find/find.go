@@ -59,11 +59,6 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 			return &coreutils.ExitError{Code: 1}
 		}
 	} else if len(paths) == 0 {
-		if len(tokens) > 0 {
-			stdopts.Errorf(p.Runtime, "find", "paths must precede expression: '%s'", tokens[0])
-			stdopts.TryHelp(p.Runtime, "find")
-			return &coreutils.ExitError{Code: 1}
-		}
 		paths = []string{"."}
 	}
 	for i := range paths {

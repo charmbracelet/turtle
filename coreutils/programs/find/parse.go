@@ -314,6 +314,9 @@ func (p *parser) parsePrimary() (expr, error) {
 		if strings.HasPrefix(tok, "-newer") && len(tok) == 8 {
 			return p.parseNewerXY(tok[6], tok[7])
 		}
+		if !isExprStart(tok) {
+			return nil, fmt.Errorf("paths must precede expression: '%s'", tok)
+		}
 		return nil, fmt.Errorf("unknown predicate '%s'", tok)
 	}
 }
