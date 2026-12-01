@@ -3,7 +3,6 @@ package find
 import (
 	"bufio"
 	"fmt"
-	"path"
 	"strings"
 
 	"charm.land/turtle/coreutils"
@@ -43,7 +42,7 @@ func (s *state) flushExec(e *execExpr) {
 		return
 	}
 	if !e.dir {
-		args := append(append([]string{}, e.args[:len(e.args)-1]...), itemNames(e.set)...)
+		args := append(append([]string{}, e.args[:len(e.args)-1]...), itemArgs(e.set)...)
 		e.set = e.set[:0]
 		if s.runExec("", args) != 0 {
 			s.execFailed = true
@@ -55,11 +54,10 @@ func (s *state) flushExec(e *execExpr) {
 	dirs := map[string][]string{}
 	var order []string
 	for _, item := range e.set {
-		dir := path.Dir(item.fsName)
-		if _, ok := dirs[dir]; !ok {
-			order = append(order, dir)
+		if _, ok := dirs[item.dir]; !ok {
+			order = append(order, item.dir)
 		}
-		dirs[dir] = append(dirs[dir], "./"+path.Base(item.name))
+		dirs[item.dir] = append(dirs[item.dir], item.arg)
 	}
 	e.set = e.set[:0]
 	for _, dir := range order {
@@ -70,13 +68,13 @@ func (s *state) flushExec(e *execExpr) {
 	}
 }
 
-// itemNames returns the pathnames of a set of files.
-func itemNames(set []execItem) []string {
-	names := make([]string, len(set))
+// itemArgs returns what {} stands for in each file of a set.
+func itemArgs(set []execItem) []string {
+	args := make([]string, len(set))
 	for i, item := range set {
-		names[i] = item.name
+		args[i] = item.arg
 	}
-	return names
+	return args
 }
 
 // flush runs the utility of every aggregating -exec primary on the set of
@@ -105,8 +103,9 @@ func (s *state) confirm(args []string) bool {
 	return len(line) > 0 && (line[0] == 'y' || line[0] == 'Y')
 }
 
-// execItem is one file of the set of an aggregating -exec primary.
+// execItem is one file of the set of an aggregating -exec primary: what {}
+// stands for, and with -execdir the directory the utility runs in.
 type execItem struct {
-	name   string
-	fsName string
+	arg string
+	dir string
 }
