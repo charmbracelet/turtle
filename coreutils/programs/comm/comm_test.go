@@ -24,6 +24,8 @@ import (
 //	"-1":          "x\n" (a file named like an option)
 //	sub/inner.txt: "i\nj\n"
 //	sub/other.txt: "j\nk\n"
+//	tab1.txt:      "a\tb\n"
+//	tab2.txt:      "a\na\tb\n"
 func testFS() fsx.MemoryFS {
 	return fsx.MemoryFS{
 		"left.txt":      {Data: []byte("apple\nbanana\ncherry\ndate\n")},
@@ -36,6 +38,8 @@ func testFS() fsx.MemoryFS {
 		"-1":            {Data: []byte("x\n")},
 		"sub/inner.txt": {Data: []byte("i\nj\n")},
 		"sub/other.txt": {Data: []byte("j\nk\n")},
+		"tab1.txt":      {Data: []byte("a\tb\n")},
+		"tab2.txt":      {Data: []byte("a\na\tb\n")},
 	}
 }
 
@@ -55,6 +59,14 @@ func TestRunDefaults(t *testing.T) {
 			FS:   testFS(),
 			Args: []string{"nonl1.txt", "nonl2.txt"},
 			Want: "\t\ta\n\t\tb\n",
+		},
+		{
+			// The tab sorts before the newline, so the lines must be
+			// compared without their terminators.
+			Name: "a tab after a common prefix still matches",
+			FS:   testFS(),
+			Args: []string{"-12", "tab1.txt", "tab2.txt"},
+			Want: "a\tb\n",
 		},
 		{
 			Name: "a missing final newline is terminated in the output",

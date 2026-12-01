@@ -96,6 +96,7 @@ func (p *Prog) comm(ctx context.Context, in1, in2 *file, out io.Writer, opts opt
 	if err != nil {
 		return err
 	}
+	term := string(in1.term)
 	for ok1 || ok2 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -107,7 +108,9 @@ func (p *Prog) comm(ctx context.Context, in1, in2 *file, out io.Writer, opts opt
 		case !ok2:
 			order = -1
 		default:
-			order = strings.Compare(line1, line2)
+			// The terminator is left out so it doesn't order lines against
+			// bytes below it, such as TAB.
+			order = strings.Compare(strings.TrimSuffix(line1, term), strings.TrimSuffix(line2, term))
 		}
 		switch {
 		case order == 0:
