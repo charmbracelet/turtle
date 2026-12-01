@@ -27,6 +27,7 @@ import (
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
+	"charm.land/turtle/fsx"
 )
 
 // Prog is the ln core utility.
@@ -136,6 +137,10 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 // link creates a single link, after the checks and the removal of an existing
 // destination that -f allows. An error is returned ready to be reported.
 func (p *Prog) link(e fsop.Pair, opts options) error {
+	src, srcInfo, err := p.linkSource(e, opts)
+	if err != nil {
+		return err
+	}
 	fi, err := p.FS.Lstat(e.Dst)
 	switch {
 	case err == nil && e.Src == e.Dst:
@@ -145,6 +150,9 @@ func (p *Prog) link(e fsop.Pair, opts options) error {
 	case err == nil && !opts.force:
 		return fmt.Errorf("cannot create %s '%s': file exists", opts.kind(), e.DstName)
 	case err == nil:
+		if srcInfo != nil && sameFile(srcInfo, fi) && fsop.ResolveSymlinks(p.FS, e.Src) == fsop.ResolveSymlinks(p.FS, e.Dst) {
+			return fmt.Errorf("'%s' and '%s' are the same file", e.SrcName, e.DstName)
+		}
 		if err := p.FS.Remove(e.Dst); err != nil {
 			return fmt.Errorf("cannot remove '%s': %v", e.DstName, patherr.Unwrap(err))
 		}
@@ -160,13 +168,6 @@ func (p *Prog) link(e fsop.Pair, opts options) error {
 		return nil
 	}
 
-	src := e.Src
-	if opts.logical {
-		src, err = p.evalSymlinks(e.Src)
-		if err != nil {
-			return fmt.Errorf("cannot stat '%s': %v", e.SrcName, err)
-		}
-	}
 	if err := p.FS.Link(src, e.Dst); err != nil {
 		return fmt.Errorf("cannot create link '%s' to '%s': %v", e.DstName, e.SrcName, unwrapLinkError(err))
 	}
@@ -174,7 +175,49 @@ func (p *Prog) link(e fsop.Pair, opts options) error {
 	return nil
 }
 
+// linkSource returns the name a link is made to, and the information of the
+// file it names, nil when a symbolic link's target doesn't exist. A hard link
+// needs an existing source which isn't a directory, checked before the
+// destination is touched.
+func (p *Prog) linkSource(e fsop.Pair, opts options) (string, fs.FileInfo, error) {
+	if opts.symbolic {
+		fi, err := fs.Stat(p.FS, e.Src)
+		if err != nil {
+			return e.Src, nil, nil
+		}
+		return e.Src, fi, nil
+	}
+	src := e.Src
+	if opts.logical {
+		var err error
+		src, err = p.evalSymlinks(e.Src)
+		if err != nil {
+			return "", nil, fmt.Errorf("cannot stat '%s': %v", e.SrcName, err)
+		}
+	}
+	fi, err := p.FS.Lstat(src)
+	if err != nil {
+		return "", nil, fmt.Errorf("cannot create link '%s' to '%s': %v", e.DstName, e.SrcName, patherr.Unwrap(err))
+	}
+	if fi.IsDir() {
+		return "", nil, fmt.Errorf("%s: hard link not allowed for directory", e.SrcName)
+	}
+	return src, fi, nil
+}
+
+// sameFile reports whether two file informations describe the same file,
+// comparing the entries of the memory file system, and the device and inode
+// numbers of the operating system one.
+func sameFile(a, b fs.FileInfo) bool {
+	if ma, ok := a.Sys().(*fsx.MemoryFile); ok {
+		mb, ok := b.Sys().(*fsx.MemoryFile)
+		return ok && ma == mb
+	}
+	return os.SameFile(a, b)
+}
+
 // reportLink names the created link on standard output, as -v asks, with ->
+
 // for a symbolic link and => for a hard link.
 func (p *Prog) reportLink(e fsop.Pair, opts options) {
 	if !opts.verbose {
