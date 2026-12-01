@@ -55,17 +55,30 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	if len(files) == 0 {
 		files = []string{"-"}
 	}
+	// Without a count all the input is read, so endless input such as
+	// /dev/urandom only ends the read when a count bounds it.
+	limit := uint64(math.MaxUint64)
+	if opts.count >= 0 && opts.skip <= math.MaxUint64-uint64(opts.count) {
+		limit = opts.skip + uint64(opts.count)
+	}
 	var data []byte
 	for _, name := range files {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if uint64(len(data)) >= limit {
+			break
 		}
 		r, err := input.Open(p.Runtime, ctx, input.New(name))
 		if err != nil {
 			stdopts.Errorf(p.Runtime, "od", "%s: %v", name, patherr.Unwrap(err))
 			return &coreutils.ExitError{Code: 1}
 		}
-		part, readErr := io.ReadAll(r)
+		var src io.Reader = r
+		if remaining := limit - uint64(len(data)); remaining <= math.MaxInt64 {
+			src = io.LimitReader(r, int64(remaining))
+		}
+		part, readErr := io.ReadAll(src)
 		closeErr := r.Close()
 		if readErr != nil {
 			if ctx.Err() != nil {
