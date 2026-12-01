@@ -732,6 +732,49 @@ func TestRunForce(t *testing.T) {
 	})
 }
 
+// failOpenSrcFS wraps a MemoryFS, failing to open a given file for reading, as
+// an unreadable file would.
+type failOpenSrcFS struct {
+	fsx.MemoryFS
+	path string
+}
+
+// Open implements fs.FS.
+func (m *failOpenSrcFS) Open(name string) (fs.File, error) {
+	if name == m.path {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	return m.MemoryFS.Open(name)
+}
+
+// Stat implements fs.StatFS, describing the file without opening it.
+func (m *failOpenSrcFS) Stat(name string) (fs.FileInfo, error) {
+	return fs.Stat(m.MemoryFS, name)
+}
+
+func TestRunUnreadableSource(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "the destination is kept", args: []string{"a.txt", "b.txt"}},
+		{name: "the destination is kept with -f", args: []string{"-f", "a.txt", "b.txt"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			files := fsx.MemoryFS{"a.txt": {Data: []byte("new")}, "b.txt": {Data: []byte("OLD")}}
+			runCase(t, testCase{
+				Files:     files,
+				FSys:      &failOpenSrcFS{MemoryFS: files, path: "a.txt"},
+				Args:      test.args,
+				WantFiles: map[string]string{"b.txt": "OLD"},
+				WantErr:   "cp: cannot open 'a.txt': permission denied\n",
+				WantExit:  1,
+			})
+		})
+	}
+}
+
 func TestRunSymlinkOptions(t *testing.T) {
 	tests := []testCase{
 		{

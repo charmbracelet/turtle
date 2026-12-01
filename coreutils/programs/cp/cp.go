@@ -175,14 +175,14 @@ func (p *Prog) copyFile(ctx context.Context, e fsop.Pair, fi fs.FileInfo, opts o
 	if !opts.preserveMode {
 		perm &^= p.Umask.Perm()
 	}
-	out, err := p.openDest(e.Dst, perm, opts.force)
-	if err != nil {
-		return fmt.Errorf("cannot create '%s': %v", e.DstName, patherr.Unwrap(err))
-	}
 	in, err := p.FS.Open(e.Src)
 	if err != nil {
-		out.Close()
 		return fmt.Errorf("cannot open '%s': %v", e.SrcName, patherr.Unwrap(err))
+	}
+	out, err := p.openDest(e.Dst, perm, opts.force)
+	if err != nil {
+		in.Close()
+		return fmt.Errorf("cannot create '%s': %v", e.DstName, patherr.Unwrap(err))
 	}
 
 	_, copyErr := io.Copy(out, ctxio.NewReader(ctx, in))
