@@ -135,8 +135,8 @@ func (a Applier) equal(want, line string) bool {
 }
 
 // fuzzLimit returns how many context lines each end of the hunk can give
-// up: the context runs of its edges, with at least one old line left to
-// match.
+// up: the context runs of its edges, at most two as POSIX describes, with
+// at least one old line left to match.
 func fuzzLimit(h Hunk) int {
 	if len(h.Old) == 0 {
 		return 0
@@ -151,7 +151,7 @@ func fuzzLimit(h Hunk) int {
 		h.Old[len(h.Old)-1-trail].Kind == ContextLine && h.New[len(h.New)-1-trail].Kind == ContextLine {
 		trail++
 	}
-	return min(lead, trail, (len(h.Old)-1)/2)
+	return min(lead, trail, (len(h.Old)-1)/2, 2)
 }
 
 // Reverse swaps the sides of every hunk of the patch, so it applies the

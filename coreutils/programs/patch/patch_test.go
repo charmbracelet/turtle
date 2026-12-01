@@ -232,6 +232,21 @@ func TestRunRejects(t *testing.T) {
 		checkFile(t, fsys, "f.rej", "@@ -1,3 +1,3 @@\n 1\n-2\n+X\n 3\n")
 	})
 
+	t.Run("at most two context lines given up at each end", func(t *testing.T) {
+		fsys := fsx.MemoryFS{"f": {Data: []byte("p1\np2\np3\n}\nq1\nq2\nq3\n")}}
+		testutil.Once(t, New, testutil.Case{
+			Name: "fuzz limit",
+			Stdin: strings.NewReader(unifiedPatch("f", "f",
+				"a1\na2\na3\n}\nb1\nb2\nb3\n", "a1\na2\na3\nb1\nb2\nb3\n")),
+			FS:       fsys,
+			Args:     []string{"f"},
+			WantErr:  "patching file f\nHunk #1 FAILED at 1.\n1 out of 1 hunks FAILED -- saving rejects to file f.rej\n",
+			WantExit: 1,
+		})
+		checkFile(t, fsys, "f", "p1\np2\np3\n}\nq1\nq2\nq3\n")
+		checkFile(t, fsys, "f.rej", "@@ -1,7 +1,6 @@\n a1\n a2\n a3\n-}\n b1\n b2\n b3\n")
+	})
+
 	t.Run("context rejects keep the context format", func(t *testing.T) {
 		fsys := fsx.MemoryFS{"f": {Data: []byte("1\n9\n3\n")}}
 		testutil.Once(t, New, testutil.Case{
