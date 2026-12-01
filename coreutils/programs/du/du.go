@@ -3,7 +3,7 @@
 //
 // It writes the file space allocated to each file operand, to every
 // subdirectory of a directory operand, and, with -a, to every file in the
-// hierarchy below it, each one as a line holding its size, a space and
+// hierarchy below it, each one as a line holding its size, a tab and
 // its name, in the units the size options ask for: 512-byte ones rounded
 // up by default.
 //
@@ -82,7 +82,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		}
 	}
 	if opts.total {
-		fmt.Fprintf(p.Stdout, "%s total\n", opts.spec.Format(r.grand))
+		fmt.Fprintf(p.Stdout, "%s\ttotal\n", opts.spec.Format(r.grand))
 	}
 	if r.failed {
 		return &coreutils.ExitError{Code: 1}
@@ -265,9 +265,9 @@ func (r *runner) measure(fi fs.FileInfo) int64 {
 }
 
 // print writes the line of one file, as the format the specification
-// gives: the size, a space, and the name.
+// gives: the size, a tab, and the name.
 func (r *runner) print(size int64, name string) {
-	fmt.Fprintf(r.p.Stdout, "%s %s\n", r.opts.spec.Format(size), name)
+	fmt.Fprintf(r.p.Stdout, "%s\t%s\n", r.opts.spec.Format(size), name)
 }
 
 // depthLimit returns the number of levels below an operand that still get

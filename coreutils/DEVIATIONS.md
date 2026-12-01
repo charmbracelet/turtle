@@ -116,6 +116,8 @@
 * The GNU options outside its manual's documented set (`-l`, `-0`,
   `--inodes`, `--threshold`, `--exclude`, `--time`, `--files0-from` and
   `DU_BLOCK_SIZE`) are not implemented.
+* Separates the size from the file name with a tab, as GNU and the BSDs do,
+  where POSIX specifies a space.
 
 ### expr
 

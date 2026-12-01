@@ -81,25 +81,25 @@ func TestRunHardLinks(t *testing.T) {
 			Name: "a file with two links is counted once",
 			FS:   hardLinked(),
 			Args: []string{"tree"},
-			Want: "4 tree\n",
+			Want: "4\ttree\n",
 		},
 		{
 			Name: "-a writes only the first occurrence",
 			FS:   hardLinked(),
 			Args: []string{"-a", "tree"},
-			Want: "2 tree/a\n2 tree/c\n4 tree\n",
+			Want: "2\ttree/a\n2\ttree/c\n4\ttree\n",
 		},
 		{
 			Name: "the occurrences of an operand share the count",
 			FS:   hardLinked(),
 			Args: []string{"tree/a", "tree/b"},
-			Want: "2 tree/a\n",
+			Want: "2\ttree/a\n",
 		},
 		{
 			Name: "-c totals the occurrences once",
 			FS:   hardLinked(),
 			Args: []string{"-c", "tree/a", "tree/b"},
-			Want: "2 tree/a\n2 total\n",
+			Want: "2\ttree/a\n2\ttotal\n",
 		},
 	})
 }
@@ -125,19 +125,19 @@ func TestRunDevices(t *testing.T) {
 			Name: "a hierarchy holding another file system",
 			FS:   sys,
 			Args: []string{"tree"},
-			Want: "5 tree/mnt\n7 tree\n",
+			Want: "5\ttree/mnt\n7\ttree\n",
 		},
 		{
 			Name: "-x skips the directories of another file system",
 			FS:   sys,
 			Args: []string{"-x", "tree"},
-			Want: "1 tree/mnt\n3 tree\n",
+			Want: "1\ttree/mnt\n3\ttree\n",
 		},
 		{
 			Name: "-x keeps the operands on their own file system",
 			FS:   sys,
 			Args: []string{"-x", "tree/mnt"},
-			Want: "5 tree/mnt\n",
+			Want: "5\ttree/mnt\n",
 		},
 	})
 }
@@ -190,43 +190,43 @@ func TestRunDuplicateDirectories(t *testing.T) {
 			Name: "a repeated directory operand is written once",
 			FS:   identified(),
 			Args: []string{"tree", "tree"},
-			Want: "4 tree/sub\n7 tree\n",
+			Want: "4\ttree/sub\n7\ttree\n",
 		},
 		{
 			Name: "an operand below another one is written once",
 			FS:   identified(),
 			Args: []string{"tree", "tree/sub"},
-			Want: "4 tree/sub\n7 tree\n",
+			Want: "4\ttree/sub\n7\ttree\n",
 		},
 		{
 			Name: "a repeated operand is counted once in the total",
 			FS:   identified(),
 			Args: []string{"-c", "tree", "tree"},
-			Want: "4 tree/sub\n7 tree\n7 total\n",
+			Want: "4\ttree/sub\n7\ttree\n7\ttotal\n",
 		},
 		{
 			Name: "-a writes the hierarchy of repeated operands once",
 			FS:   identified(),
 			Args: []string{"-a", "tree", "tree"},
-			Want: "2 tree/a\n1 tree/b\n4 tree/sub/c\n4 tree/sub\n7 tree\n",
+			Want: "2\ttree/a\n1\ttree/b\n4\ttree/sub/c\n4\ttree/sub\n7\ttree\n",
 		},
 		{
 			Name: "-s summarizes a repeated operand once",
 			FS:   identified(),
 			Args: []string{"-s", "tree", "tree/sub"},
-			Want: "7 tree\n",
+			Want: "7\ttree\n",
 		},
 		{
 			Name: "-L counts a directory reached by two links once",
 			FS:   reachable(),
 			Args: []string{"-L", "d"},
-			Want: "4 d/p1\n4 d\n",
+			Want: "4\td/p1\n4\td\n",
 		},
 		{
 			Name: "-L writes the files below a repeated directory once",
 			FS:   reachable(),
 			Args: []string{"-L", "-a", "d"},
-			Want: "4 d/p1/x\n4 d/p1\n4 d\n",
+			Want: "4\td/p1/x\n4\td/p1\n4\td\n",
 		},
 	})
 }
