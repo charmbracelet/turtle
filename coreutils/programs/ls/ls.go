@@ -106,11 +106,11 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 			files = append(files, e)
 		}
 	}
-	// Non-directory operands are written first, and both groups are sorted by
-	// the name they were specified with.
+	// Non-directory operands are written first, and both groups are sorted
+	// the way the entries of a directory are.
 	if len(operands) > 1 {
-		slices.SortFunc(files, compareNames)
-		slices.SortFunc(dirs, compareNames)
+		l.sortEntries(files)
+		l.sortEntries(dirs)
 	}
 	if len(files) > 0 {
 		if err := l.list(ctx, files, false); err != nil {
@@ -296,11 +296,6 @@ type entry struct {
 	followed bool        // whether fi is that of the file a link refers to
 	target   string      // the contents of the link, when it's one
 	dirLike  bool        // whether --group-directories-first counts it as a directory
-}
-
-// compareNames sorts entries by the name they are written with.
-func compareNames(a, b entry) int {
-	return strings.Compare(a.name, b.name)
 }
 
 // entryFor returns the entry for the file at path, written as name. Operands
