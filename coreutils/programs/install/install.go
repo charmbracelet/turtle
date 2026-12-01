@@ -197,9 +197,8 @@ func (p *Prog) settings(opts options, bk backup.Options) (settings, error) {
 		if err != nil {
 			return set, err
 		}
-		umask := p.Umask.Perm()
-		set.fileMode = spec(0, false, umask)
-		set.dirMode = spec(0, true, umask)
+		set.fileMode = spec(0, false, 0)
+		set.dirMode = spec(0, true, 0)
 	}
 	if opts.ownerSet {
 		uid, err := parseOwner(opts.owner)

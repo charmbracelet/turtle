@@ -225,6 +225,14 @@ func TestRunMode(t *testing.T) {
 			WantMode: map[string]fs.FileMode{"b": 0o644},
 		},
 		{
+			Name:      "a symbolic mode without a who is not masked by the umask",
+			FS:        fsx.MemoryFS{"a": {Data: []byte("x")}},
+			Umask:     0o077,
+			Args:      []string{"-m", "+w", "a", "b"},
+			WantFiles: map[string]string{"b": "x"},
+			WantMode:  map[string]fs.FileMode{"b": 0o222},
+		},
+		{
 			Name:     "a symbolic mode sets the mode of directories",
 			FS:       fsx.MemoryFS{},
 			Args:     []string{"-d", "-m", "u=rwx,go=", "d"},
