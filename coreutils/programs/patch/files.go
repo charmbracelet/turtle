@@ -24,9 +24,12 @@ type runner struct {
 // patchOne applies one patch, returning whether any hunk failed or got
 // ignored, which asks for an exit status of 1.
 func (r *runner) patchOne(ctx context.Context, pr diff.Patch, operand string) (bool, error) {
-	target, name, err := r.target(pr, operand)
+	target, name, skipped, err := r.target(pr, operand)
 	if err != nil {
 		return false, err
+	}
+	if skipped {
+		return true, nil
 	}
 	lines, data, exists, err := r.readTarget(ctx, target)
 	if err != nil {
@@ -276,37 +279,48 @@ func (r *runner) readTarget(ctx context.Context, target string) (lines []string,
 }
 
 // target resolves the file the patch applies to: the operand when given,
-// the header names otherwise, testing their existence, and finally asking
-// for a name interactively. It returns the path and the name as the
-// messages write it.
-func (r *runner) target(pr diff.Patch, operand string) (path, name string, err error) {
+// the header names otherwise, refusing the unsafe ones and testing the
+// existence of the others, and finally asking for a name interactively. It
+// returns the path and the name as the messages write it, or skipped when
+// the patch names were all refused and the answer leaves it out.
+func (r *runner) target(pr diff.Patch, operand string) (path, name string, skipped bool, err error) {
 	p := r.p
 	if operand != "" {
-		return p.resolvePath(operand, r.opts), operand, nil
+		return p.resolvePath(operand, r.opts), operand, false, nil
 	}
+	refused := map[string]bool{}
 	for _, header := range []string{pr.From, pr.To, pr.Index} {
 		if header == "" || header == "/dev/null" {
 			continue
 		}
 		stripped := stripName(header, r.opts.strip)
-		if stripped == "" {
+		if stripped == "" || refused[stripped] {
+			continue
+		}
+		if !safeName(stripped) {
+			refused[stripped] = true
+			p.messagef("Ignoring potentially dangerous file name %s\n", stripped)
 			continue
 		}
 		path := p.resolvePath(stripped, r.opts)
 		if r.exists(path) {
-			return path, stripped, nil
+			return path, stripped, false, nil
 		}
 	}
 	if creates(pr) && pr.To != "" {
-		if stripped := stripName(pr.To, r.opts.strip); stripped != "" {
-			return p.resolvePath(stripped, r.opts), stripped, nil
+		if stripped := stripName(pr.To, r.opts.strip); stripped != "" && safeName(stripped) {
+			return p.resolvePath(stripped, r.opts), stripped, false, nil
 		}
 	}
 	name = p.ask("File to patch: ")
 	if name == "" {
-		return "", "", errors.New("can't find file to patch")
+		if len(refused) > 0 {
+			p.messagef("Skipping patch.\n")
+			return "", "", true, nil
+		}
+		return "", "", false, errors.New("can't find file to patch")
 	}
-	return p.resolvePath(name, r.opts), name, nil
+	return p.resolvePath(name, r.opts), name, false, nil
 }
 
 // exists reports whether the path names a file.

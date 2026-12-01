@@ -13,6 +13,7 @@ import (
 	"io"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -361,6 +362,19 @@ func stripName(name string, n int) string {
 		return ""
 	}
 	return strings.Join(comps[n:], "/")
+}
+
+// safeName reports whether a file name taken from the patch stays inside the
+// working directory, as GNU patch requires: it isn't absolute, a Windows
+// drive included, and has no ".." component. The /dev/null of the patches
+// creating or removing files is no file to protect.
+func safeName(name string) bool {
+	if name == "/dev/null" {
+		return true
+	}
+	name = filepath.ToSlash(name)
+	return !path.IsAbs(name) && filepath.VolumeName(name) == "" &&
+		!slices.Contains(strings.Split(name, "/"), "..")
 }
 
 var _ coreutils.Program = (*Prog)(nil)
