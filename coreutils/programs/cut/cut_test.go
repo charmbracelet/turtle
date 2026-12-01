@@ -110,6 +110,18 @@ func TestRunBytes(t *testing.T) {
 			Want:  "bc\n",
 		},
 		{
+			Name:  "a complemented range up to the largest position",
+			Stdin: strings.NewReader("abc\n"),
+			Args:  []string{"-b", "2-9223372036854775807", "--complement"},
+			Want:  "a\n",
+		},
+		{
+			Name:  "a range up to the largest position absorbs the next one",
+			Stdin: strings.NewReader("abcdef\n"),
+			Args:  []string{"-b", "1-9223372036854775807,5"},
+			Want:  "abcdef\n",
+		},
+		{
 			Name:  "an empty line stays empty",
 			Stdin: strings.NewReader("\n"),
 			Args:  []string{"-b", "1"},
