@@ -6,7 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/sizeparse"
+	"charm.land/turtle/coreutils/internal/stdopts"
 )
 
 // options holds the operands of one dd invocation, as parsed.
@@ -68,7 +70,7 @@ var statusSymbols = map[string]statusLevel{
 }
 
 // parseOperands parses the name=value operands, in any order.
-func parseOperands(args []string) (*options, error) {
+func parseOperands(rt *coreutils.Runtime, args []string) (*options, error) {
 	op := &options{}
 	for _, arg := range args {
 		name, val, ok := strings.Cut(arg, "=")
@@ -90,13 +92,13 @@ func parseOperands(args []string) (*options, error) {
 		case "status":
 			op.status, err = parseStatus(val)
 		case "ibs", "obs", "bs", "cbs":
-			err = op.setSize(name, val)
+			err = op.setSize(rt, name, val)
 		case "skip", "iseek":
-			op.skip, op.skipInBytes, err = parseCount(val)
+			op.skip, op.skipInBytes, err = parseCount(rt, val)
 		case "seek", "oseek":
-			op.seek, op.seekInBytes, err = parseCount(val)
+			op.seek, op.seekInBytes, err = parseCount(rt, val)
 		case "count":
-			op.count, op.countInBytes, err = parseCount(val)
+			op.count, op.countInBytes, err = parseCount(rt, val)
 			op.countSet = true
 		default:
 			err = fmt.Errorf("unrecognized operand '%s'", arg)
@@ -151,8 +153,8 @@ func parseStatus(val string) (statusLevel, error) {
 }
 
 // setSize parses the value of a block size operand.
-func (op *options) setSize(name, val string) error {
-	n, _, err := parseExpr(val)
+func (op *options) setSize(rt *coreutils.Runtime, name, val string) error {
+	n, _, err := parseExpr(rt, val)
 	if err != nil || n == 0 || n > maxBlock {
 		return fmt.Errorf("invalid number '%s'", val)
 	}
@@ -171,8 +173,8 @@ func (op *options) setSize(name, val string) error {
 
 // parseCount parses the value of a skip=, seek= or count= operand, whose
 // trailing 'B' makes it count bytes rather than blocks.
-func parseCount(val string) (int64, bool, error) {
-	n, inBytes, err := parseExpr(val)
+func parseCount(rt *coreutils.Runtime, val string) (int64, bool, error) {
+	n, inBytes, err := parseExpr(rt, val)
 	if err != nil {
 		return 0, false, fmt.Errorf("invalid number '%s'", val)
 	}
@@ -260,11 +262,18 @@ func multiplier(suffix string) (int64, bool, error) {
 
 // parseExpr parses a size or count: one or more decimal numbers, each with
 // an optional multiplier suffix, multiplied together across 'x' separators.
-func parseExpr(s string) (int64, bool, error) {
+// A zero factor before an 'x' makes the product zero, which is warned about
+// as GNU does.
+func parseExpr(rt *coreutils.Runtime, s string) (int64, bool, error) {
 	total := int64(1)
 	inBytes := false
+	warned := false
 	for {
 		part, rest, hasX := strings.Cut(s, "x")
+		if hasX && part == "0" && !warned {
+			stdopts.Errorf(rt, "dd", "warning: '0x' is a zero multiplier; use '00x' if that is intended")
+			warned = true
+		}
 		n, mult, b, err := parsePart(part)
 		if err != nil {
 			return 0, false, err
@@ -273,7 +282,7 @@ func parseExpr(s string) (int64, bool, error) {
 		if mult > 1 && n > math.MaxInt64/mult {
 			return 0, false, fmt.Errorf("number too large")
 		}
-		if n*mult > math.MaxInt64/total {
+		if total != 0 && n*mult > math.MaxInt64/total {
 			return 0, false, fmt.Errorf("number too large")
 		}
 		total *= n * mult
