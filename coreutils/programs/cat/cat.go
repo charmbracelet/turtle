@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"unicode"
 	"unicode/utf8"
 
@@ -22,6 +24,7 @@ import (
 	"charm.land/turtle/coreutils/internal/input"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
+	"charm.land/turtle/fsx"
 )
 
 // Prog is the cat core utility.
@@ -60,6 +63,11 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		}
 		if !in.Stdin && in.Name == "" {
 			stdopts.Errorf(p.Runtime, "cat", "invalid zero-length file name")
+			ok = false
+			continue
+		}
+		if p.isOutputFile(in) {
+			stdopts.Errorf(p.Runtime, "cat", "%s: input file is output file", in.Label())
 			ok = false
 			continue
 		}
@@ -118,6 +126,51 @@ func (p *Prog) cat(ctx context.Context, in input.Input, pr *printer) error {
 			return err
 		}
 	}
+}
+
+// isOutputFile reports whether the input is a non-empty regular file that the
+// standard output also writes to. Copying such an input would read back what
+// is written, without end.
+func (p *Prog) isOutputFile(in input.Input) bool {
+	ws, ok := p.Stdout.(interface{ Stat() (fs.FileInfo, error) })
+	if !ok {
+		return false
+	}
+	wo, err := ws.Stat()
+	if err != nil || !wo.Mode().IsRegular() {
+		return false
+	}
+	ri, err := p.inputInfo(in)
+	if err != nil || !ri.Mode().IsRegular() || ri.Size() == 0 {
+		return false
+	}
+	return sameFile(ri, wo)
+}
+
+// inputInfo returns the file information of the input.
+func (p *Prog) inputInfo(in input.Input) (fs.FileInfo, error) {
+	if in.Stdin {
+		rs, ok := p.Stdin.(interface{ Stat() (fs.FileInfo, error) })
+		if !ok {
+			return nil, fs.ErrNotExist
+		}
+		return rs.Stat()
+	}
+	if p.FS == nil {
+		return nil, fs.ErrNotExist
+	}
+	return fs.Stat(p.FS, p.FsName(in.Name))
+}
+
+// sameFile reports whether two file informations describe the same file. The
+// memory file system shares entries between links, while the operating system
+// one compares their device and inode numbers.
+func sameFile(a, b fs.FileInfo) bool {
+	if ma, ok := a.Sys().(*fsx.MemoryFile); ok {
+		mb, ok := b.Sys().(*fsx.MemoryFile)
+		return ok && ma == mb
+	}
+	return os.SameFile(a, b)
 }
 
 // copyRaw writes the bytes of r to w as they are read.
