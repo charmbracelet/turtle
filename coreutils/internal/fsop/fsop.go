@@ -88,6 +88,7 @@ func ResolveSymlinks(fsys fsx.FS, name string) string {
 				break
 			}
 			resolved = resolved[:len(resolved)-1]
+			target = filepath.ToSlash(target)
 			if targetRoot, targetRest := splitRoot(target); targetRoot != "" {
 				root, resolved, target = targetRoot, nil, targetRest
 			}

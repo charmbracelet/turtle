@@ -101,7 +101,13 @@ func TestSplitOperands(t *testing.T) {
 }
 
 func TestResolveSymlinks(t *testing.T) {
-	dir := filepath.ToSlash(t.TempDir())
+	// The temporary directory can itself be reached through a symbolic
+	// link, as on macOS, which the results don't keep.
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.ToSlash(real)
 	if err := os.Mkdir(filepath.Join(dir, "d"), 0o755); err != nil {
 		t.Fatal(err)
 	}
