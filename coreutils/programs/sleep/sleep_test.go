@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -120,6 +121,36 @@ func TestRun(t *testing.T) {
 				args: []string{"--", "2"},
 				want: []time.Duration{2 * time.Second},
 			},
+			{
+				name: "inf",
+				args: []string{"inf"},
+				want: []time.Duration{math.MaxInt64},
+			},
+			{
+				name: "infinity",
+				args: []string{"infinity"},
+				want: []time.Duration{math.MaxInt64},
+			},
+			{
+				name: "huge exponent",
+				args: []string{"1e10d"},
+				want: []time.Duration{math.MaxInt64},
+			},
+			{
+				name: "value too large for the unit",
+				args: []string{"9999999999d"},
+				want: []time.Duration{math.MaxInt64},
+			},
+			{
+				name: "infinite operand among others",
+				args: []string{"1", "inf"},
+				want: []time.Duration{math.MaxInt64},
+			},
+			{
+				name: "the sum of the operands overflows",
+				args: []string{"9223372036s", "9223372036s"},
+				want: []time.Duration{math.MaxInt64},
+			},
 		}
 
 		for _, test := range tests {
@@ -188,6 +219,24 @@ func TestRun(t *testing.T) {
 		})
 	})
 
+	t.Run("infinite operand returns the context error as-is", func(t *testing.T) {
+		for _, arg := range []string{"inf", "infinity"} {
+			t.Run(arg, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+
+				sleeper := &fakeSleeper{}
+				_, err := runSleep(t, sleeper, ctx, arg)
+				if err != context.Canceled {
+					t.Fatalf("Run() error = %v, want the context error itself", err)
+				}
+				if len(sleeper.durations) != 0 {
+					t.Errorf("slept for %v, want no sleep at all", sleeper.durations)
+				}
+			})
+		}
+	})
+
 	t.Run("usage errors", func(t *testing.T) {
 		tests := []struct {
 			name    string
@@ -232,21 +281,6 @@ func TestRun(t *testing.T) {
 				name:    "trailing garbage",
 				args:    []string{"1x"},
 				wantErr: "sleep: invalid number: '1x'\nTry 'sleep --help' for more information.\n",
-			},
-			{
-				name:    "value too large",
-				args:    []string{"9223372036854775808"},
-				wantErr: "sleep: invalid number: '9223372036854775808'\nTry 'sleep --help' for more information.\n",
-			},
-			{
-				name:    "value too large for the unit",
-				args:    []string{"1073741824d"},
-				wantErr: "sleep: invalid number: '1073741824d'\nTry 'sleep --help' for more information.\n",
-			},
-			{
-				name:    "the sum of the operands overflows",
-				args:    []string{"9223372036s", "9223372036s"},
-				wantErr: "sleep: invalid number: '9223372036s'\nTry 'sleep --help' for more information.\n",
 			},
 		}
 
