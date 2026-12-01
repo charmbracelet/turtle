@@ -3,10 +3,13 @@ package find
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -398,6 +401,67 @@ func TestRunDelete(t *testing.T) {
 		runTest(t, []string{"d", "-maxdepth", "0", "-delete"}, files, nil, nil, "",
 			"find: cannot delete 'd': directory not empty\n", 1)
 	})
+}
+
+func TestRunDeleteDotStartingPoint(t *testing.T) {
+	tests := []struct {
+		name     string
+		arg      string
+		kept     string // the pathname below the working directory which must remain
+		wantErr  string
+		wantCode int
+	}{
+		{name: "the current directory is skipped", arg: ".", kept: "sub"},
+		{
+			name:     "a trailing slash on the current directory is refused",
+			arg:      "./",
+			kept:     "sub",
+			wantErr:  "find: cannot delete './': invalid argument\n",
+			wantCode: 1,
+		},
+		{
+			name:     "the parent directory is refused",
+			arg:      "..",
+			kept:     "",
+			wantErr:  "find: cannot delete '..': directory not empty\n",
+			wantCode: 1,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			sub := filepath.Join(dir, "sub")
+			if err := os.MkdirAll(filepath.Join(sub, "x"), 0o755); err != nil {
+				t.Fatalf("MkdirAll() error = %v", err)
+			}
+			stderr := new(bytes.Buffer)
+			runtime := &coreutils.Runtime{
+				Stdout:     io.Discard,
+				Stderr:     stderr,
+				FS:         fsx.SystemFS(""),
+				WorkingDir: sub,
+			}
+			err := New(runtime).Run(t.Context(), test.arg, "-delete")
+			code := 0
+			if exitErr, ok := errors.AsType[*coreutils.ExitError](err); ok {
+				code = exitErr.Code
+			} else if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if code != test.wantCode {
+				t.Errorf("Run() exit code = %d, want %d", code, test.wantCode)
+			}
+			if got := stderr.String(); got != test.wantErr {
+				t.Errorf("Run() stderr = %q, want %q", got, test.wantErr)
+			}
+			if _, err := os.Stat(filepath.Join(sub, "x")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("sub/x still exists, its removal error = %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, test.kept)); err != nil {
+				t.Errorf("%q was removed: %v", test.kept, err)
+			}
+		})
+	}
 }
 
 func TestRunExecdir(t *testing.T) {

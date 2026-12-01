@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"charm.land/turtle/coreutils/internal/fileinfo"
@@ -563,7 +564,14 @@ func (e minDepthExpr) eval(s *state, f file) bool { return true }
 type deleteExpr struct{}
 
 func (e deleteExpr) eval(s *state, f file) bool {
-	err := s.p.FS.Remove(f.fsName)
+	if f.name == "." {
+		// GNU find skips the current directory given as a starting point.
+		return true
+	}
+	err := refusedDelete(f.name)
+	if err == nil {
+		err = s.p.FS.Remove(f.fsName)
+	}
 	if err == nil {
 		return true
 	}
@@ -573,6 +581,24 @@ func (e deleteExpr) eval(s *state, f file) bool {
 	stdopts.Errorf(s.p.Runtime, "find", "cannot delete '%s': %v", f.name, patherr.Unwrap(err))
 	s.failed = true
 	return false
+}
+
+// refusedDelete returns the error the kernel gives for removing a pathname
+// whose last component is "." or "..", or nil for any other one. Such a
+// name is never removed, so the file system isn't asked: a starting point
+// like "./" would otherwise remove the directory find runs in.
+func refusedDelete(name string) error {
+	trimmed := strings.TrimRight(name, "/")
+	if trimmed == "" {
+		return nil
+	}
+	switch basename(trimmed) {
+	case ".":
+		return syscall.EINVAL
+	case "..":
+		return fsx.ErrNotEmpty
+	}
+	return nil
 }
 
 // execExpr is the -exec, -execdir, -ok and -okdir primary. In the
