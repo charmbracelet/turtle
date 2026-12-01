@@ -238,6 +238,12 @@ func TestRunTextCommands(t *testing.T) {
 			Args:  []string{"2a one\\\ntwo"},
 			Want:  "a\nb\none\ntwo\n",
 		},
+		{
+			Name:  "the text turns a backslash-t into a tab",
+			Stdin: strings.NewReader("x\n"),
+			Args:  []string{`1a foo\tbar`},
+			Want:  "x\nfoo\tbar\n",
+		},
 	}
 	runCases(t, tests)
 }
@@ -520,9 +526,15 @@ func TestRunTransliterate(t *testing.T) {
 		{
 			Name:     "y fails on an invalid escape",
 			Stdin:    strings.NewReader("a\n"),
-			Args:     []string{`y/\t/X/`},
-			WantErr:  "sed: invalid escape in y command: \\t\n",
+			Args:     []string{`y/\q/X/`},
+			WantErr:  "sed: invalid escape in y command: \\q\n",
 			WantExit: 2,
+		},
+		{
+			Name:  "y translates an escaped tab",
+			Stdin: strings.NewReader("a\tb\n"),
+			Args:  []string{`y/\t/X/`},
+			Want:  "aXb\n",
 		},
 		{
 			Name:     "y fails when unterminated",

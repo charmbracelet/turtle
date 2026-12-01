@@ -612,7 +612,12 @@ func (p *parser) textArg() (string, error) {
 						p.i += 2
 						b.WriteByte('\\')
 					default:
-						p.i++
+						if e, n := escapeAt(p.s[p.i+1:]); n > 0 {
+							b.WriteByte(e)
+							p.i += 1 + n
+						} else {
+							p.i++
+						}
 					}
 					if continued {
 						break
@@ -762,10 +767,13 @@ func (p *parser) scanTranslit(delim byte) ([]rune, error) {
 			if p.i >= len(p.s) {
 				return nil, errors.New("unterminated string in y command")
 			}
+			if e, n := escapeAt(p.s[p.i:]); n > 0 {
+				runes = append(runes, rune(e))
+				p.i += n
+				break
+			}
 			d := p.s[p.i]
 			switch d {
-			case 'n':
-				runes = append(runes, '\n')
 			case '\\', delim:
 				runes = append(runes, rune(d))
 			default:
@@ -882,7 +890,12 @@ func (p *parser) compileRepl(raw string) ([]replItem, error) {
 				flush()
 				items = append(items, replItem{caseOp: d})
 			default:
-				lit.WriteByte(d)
+				if e, n := escapeAt(raw[i:]); n > 0 {
+					lit.WriteByte(e)
+					i += n - 1
+				} else {
+					lit.WriteByte(d)
+				}
 			}
 		case '&':
 			flush()
@@ -893,6 +906,63 @@ func (p *parser) compileRepl(raw string) ([]replItem, error) {
 	}
 	flush()
 	return items, nil
+}
+
+// escapeAt decodes the GNU character escape whose letter starts s, the text
+// after a backslash. It returns the byte the escape stands for and the number
+// of bytes of s it spans, or 0 when s does not start with one.
+func escapeAt(s string) (byte, int) {
+	if s == "" {
+		return 0, 0
+	}
+	switch s[0] {
+	case 'a':
+		return '\a', 1
+	case 'f':
+		return '\f', 1
+	case 'n':
+		return '\n', 1
+	case 'r':
+		return '\r', 1
+	case 't':
+		return '\t', 1
+	case 'v':
+		return '\v', 1
+	case 'c':
+		if len(s) < 2 {
+			return 0, 0
+		}
+		c := s[1]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		return c ^ 0x40, 2
+	case 'd':
+		return numericEscape(s, 10, 3)
+	case 'o':
+		return numericEscape(s, 8, 3)
+	case 'x':
+		return numericEscape(s, 16, 2)
+	}
+	return 0, 0
+}
+
+// numericEscape decodes up to maxDigits digits following the letter that
+// starts s. It returns 0 when there is no digit.
+func numericEscape(s string, base, maxDigits int) (byte, int) {
+	n, v := 0, 0
+	for n < maxDigits && n+1 < len(s) {
+		d, err := strconv.ParseUint(s[n+1:n+2], base, 8)
+		if err != nil {
+			break
+		}
+		v = v*base + int(d)
+		n++
+	}
+	if n == 0 {
+		return 0, 0
+	}
+	return byte(v), n + 1
 }
 
 func isAlnum(c byte) bool {

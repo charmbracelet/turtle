@@ -159,6 +159,24 @@ func TestRunSubstitute(t *testing.T) {
 			Want:  "xb\n",
 		},
 		{
+			Name:  "a backslash-n in the replacement is a newline",
+			Stdin: strings.NewReader("a,b\n"),
+			Args:  []string{`s/,/\n/g`},
+			Want:  "a\nb\n",
+		},
+		{
+			Name:  "a backslash-t in the replacement is a tab",
+			Stdin: strings.NewReader("a,b\n"),
+			Args:  []string{`s/,/\t/`},
+			Want:  "a\tb\n",
+		},
+		{
+			Name:  "numeric escapes in the replacement are bytes",
+			Stdin: strings.NewReader("a,b\n"),
+			Args:  []string{`s/,/\x41\d066\o103/`},
+			Want:  "aABCb\n",
+		},
+		{
 			Name:  "any character delimits the command",
 			Stdin: strings.NewReader("a.b\n"),
 			Args:  []string{"s,[.],X,"},
