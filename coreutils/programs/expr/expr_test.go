@@ -748,6 +748,11 @@ func TestPatternMatching(t *testing.T) {
 			wantOut: "abcdef\n",
 		},
 		{
+			name:    "returns the longest match of an alternation-like group",
+			args:    []string{"aabab", ":", `a*\(ab\)*`},
+			wantOut: "ab\n",
+		},
+		{
 			name:    "returns the matched part, not the whole pattern",
 			args:    []string{"abcdef", ":", `.\(.\)`},
 			wantOut: "b\n",
