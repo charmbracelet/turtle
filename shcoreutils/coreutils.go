@@ -13,6 +13,7 @@ import (
 	"maps"
 	"path/filepath"
 	"runtime"
+	"slices"
 
 	turtle "charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/programs/base32"
@@ -415,13 +416,30 @@ func (h *handler) resolveDir(dir string) string {
 	return dir
 }
 
-func environ(environ shexpand.Environ) []string {
+// environ lists the exported variables of env as "name=value" strings, with
+// the innermost value of each name, like the environment of programs run by
+// the interpreter.
+func environ(env shexpand.Environ) []string {
 	var entries []string
-	environ.Each(func(name string, vr shexpand.Variable) bool {
-		if vr.Set && vr.Exported && vr.Kind == shexpand.String {
-			entries = append(entries, name+"="+vr.Str)
+	index := make(map[string]int)
+	env.Each(func(name string, vr shexpand.Variable) bool {
+		i, seen := index[name]
+		switch {
+		case vr.IsSet() && vr.Exported && vr.Kind == shexpand.String:
+			entry := name + "=" + vr.Str
+			if seen {
+				entries[i] = entry
+			} else {
+				index[name] = len(entries)
+				entries = append(entries, entry)
+			}
+		case vr.IsSet() || !vr.Local:
+			if seen {
+				entries[i] = ""
+				delete(index, name)
+			}
 		}
 		return true
 	})
-	return entries
+	return slices.DeleteFunc(entries, func(s string) bool { return s == "" })
 }
