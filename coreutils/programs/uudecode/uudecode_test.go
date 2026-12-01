@@ -89,6 +89,20 @@ func TestRunDecode(t *testing.T) {
 			WantMode:  map[string]fs.FileMode{"out.txt": 0o744},
 		},
 		{
+			Name:      "setuid and setgid bits are not restored",
+			Stdin:     strings.NewReader("begin 4755 f\n`\nend\n"),
+			FS:        fsx.MemoryFS{},
+			WantFiles: map[string]string{"f": ""},
+			WantMode:  map[string]fs.FileMode{"f": 0o755},
+		},
+		{
+			Name:      "the sticky bit is not restored",
+			Stdin:     strings.NewReader("begin 1777 f\n`\nend\n"),
+			FS:        fsx.MemoryFS{},
+			WantFiles: map[string]string{"f": ""},
+			WantMode:  map[string]fs.FileMode{"f": 0o777},
+		},
+		{
 			Name:      "base64 ignores the garbage of a mail header",
 			Stdin:     strings.NewReader("begin-base64 644 out.txt\naG Vs bG8=\n====\n"),
 			FS:        fsx.MemoryFS{},
