@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -673,6 +674,20 @@ func TestZcat(t *testing.T) {
 	})
 }
 
+// readOnlyFS wraps a MemoryFS, refusing to open a file without write permission
+// for writing, as the operating system does.
+type readOnlyFS struct {
+	fsx.MemoryFS
+}
+
+// OpenFile implements fsx.WriteFS.
+func (m readOnlyFS) OpenFile(name string, flag int, perm fs.FileMode) (fsx.File, error) {
+	if f, ok := m.MemoryFS[name]; ok && f.Mode&0o200 == 0 && flag&os.O_WRONLY != 0 {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	return m.MemoryFS.OpenFile(name, flag, perm)
+}
+
 func TestOverwrite(t *testing.T) {
 	t.Run("an existing output is not overwritten", func(t *testing.T) {
 		fsys := fsx.MemoryFS{
@@ -705,6 +720,62 @@ func TestOverwrite(t *testing.T) {
 		wantData(t, fsys, nil, "a.txt")
 		if gunzipAll(t, string(fsys["a.txt.gz"].Data)) != "alpha\n" {
 			t.Error("a.txt.gz: want the compressed input")
+		}
+	})
+
+	t.Run("-f replaces a symbolic link output instead of following it", func(t *testing.T) {
+		fsys := fsx.MemoryFS{
+			"a.txt":    {Data: []byte("alpha\n"), Mode: 0o644},
+			"target":   {Data: []byte("important\n"), Mode: 0o644},
+			"a.txt.gz": {Data: []byte("target"), Mode: fs.ModeSymlink | 0o777},
+		}
+
+		res, fsys := run(t, New, fsys, nil, nil, "-f", "a.txt")
+
+		if res.exit != 0 {
+			t.Errorf("exit = %d, want 0 (%s)", res.exit, res.stderr)
+		}
+		wantData(t, fsys, map[string]string{"target": "important\n"}, "a.txt")
+		if fsys["a.txt.gz"].Mode&fs.ModeSymlink != 0 {
+			t.Error("a.txt.gz: want a regular file, got a symbolic link")
+		}
+		if gunzipAll(t, string(fsys["a.txt.gz"].Data)) != "alpha\n" {
+			t.Error("a.txt.gz: want the compressed input")
+		}
+	})
+
+	t.Run("-f replaces a read-only output", func(t *testing.T) {
+		fsys := readOnlyFS{fsx.MemoryFS{
+			"a.txt":    {Data: []byte("alpha\n"), Mode: 0o644},
+			"a.txt.gz": {Data: []byte("keep me"), Mode: 0o444},
+		}}
+		var stderr bytes.Buffer
+		rt := &coreutils.Runtime{Stdout: io.Discard, Stderr: &stderr, FS: fsys}
+
+		if err := New(rt).Run(t.Context(), "-f", "a.txt"); err != nil {
+			t.Fatalf("Run() error = %v (%s)", err, stderr.String())
+		}
+		wantData(t, fsys.MemoryFS, nil, "a.txt")
+		if gunzipAll(t, string(fsys.MemoryFS["a.txt.gz"].Data)) != "alpha\n" {
+			t.Error("a.txt.gz: want the compressed input")
+		}
+	})
+
+	t.Run("gunzip -f replaces a symbolic link output instead of following it", func(t *testing.T) {
+		fsys := fsx.MemoryFS{
+			"a.txt":    {Data: []byte("target"), Mode: fs.ModeSymlink | 0o777},
+			"target":   {Data: []byte("important\n"), Mode: 0o644},
+			"a.txt.gz": gzFile(t, "alpha\n"),
+		}
+
+		res, fsys := run(t, Gunzip, fsys, nil, nil, "-f", "a.txt.gz")
+
+		if res.exit != 0 {
+			t.Errorf("exit = %d, want 0 (%s)", res.exit, res.stderr)
+		}
+		wantData(t, fsys, map[string]string{"target": "important\n", "a.txt": "alpha\n"}, "a.txt.gz")
+		if fsys["a.txt"].Mode&fs.ModeSymlink != 0 {
+			t.Error("a.txt: want a regular file, got a symbolic link")
 		}
 	})
 
