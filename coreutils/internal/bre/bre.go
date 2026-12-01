@@ -1,8 +1,9 @@
 // Package bre compiles POSIX basic regular expressions.
 //
 // It translates a BRE pattern to the syntax understood by Go's regexp
-// package, which is then compiled. Backreferences (\1 through \9) and
-// multi-character collating symbols are not supported.
+// package, which is then compiled. GNU's alternation (\|), one-or-more (\+)
+// and zero-or-one (\?) extensions are supported. Backreferences (\1 through
+// \9) and multi-character collating symbols are not supported.
 package bre
 
 import (
@@ -38,12 +39,19 @@ func Translate(pattern string) (string, error) {
 // In a BRE, ( ) { } + ? and | are ordinary characters, \( \) group, \{m,n\}
 // is an interval expression, * quantifies the preceding atom (it's ordinary
 // where no atom precedes it), and ^ and $ are anchors only at the edges of
-// the pattern or of a subexpression.
+// the pattern or of a subexpression. The GNU extensions \|, \+ and \? are
+// translated to their Go equivalents, keeping \+ and \? ordinary where no
+// atom precedes them, as * is. An empty alternation branch is an error, like
+// in the BSD grep, but an empty \(...\) group is allowed.
 func translate(pattern string) (string, error) {
 	var out strings.Builder
 	var groups int
 	atom := false  // whether an atom precedes a possible * or \{...\}
 	anchor := true // whether ^ is an anchor here
+	// The offset where the current alternation branch starts in out and
+	// whether a \| occurred at this group level, to reject empty branches.
+	starts := []int{0}
+	barred := []bool{false}
 	for i := 0; i < len(pattern); {
 		c := pattern[i]
 		switch c {
@@ -70,7 +78,7 @@ func translate(pattern string) (string, error) {
 			i++
 			anchor = false
 		case '$':
-			if i+1 == len(pattern) || (i+2 < len(pattern) && pattern[i+1] == '\\' && pattern[i+2] == ')') {
+			if i+1 == len(pattern) || (i+2 < len(pattern) && pattern[i+1] == '\\' && (pattern[i+2] == ')' || pattern[i+2] == '|')) {
 				out.WriteByte('$')
 				atom = false
 			} else {
@@ -100,12 +108,20 @@ func translate(pattern string) (string, error) {
 			case d == '(':
 				out.WriteByte('(')
 				groups++
+				starts = append(starts, out.Len())
+				barred = append(barred, false)
 				atom = false
 				anchor = true
 			case d == ')':
 				if groups == 0 {
 					return "", fmt.Errorf("unmatched \\)")
 				}
+				last := len(starts) - 1
+				if out.Len() == starts[last] && barred[last] {
+					return "", fmt.Errorf("empty (sub)expression")
+				}
+				starts = starts[:last]
+				barred = barred[:last]
 				out.WriteByte(')')
 				groups--
 				atom = true
@@ -133,6 +149,25 @@ func translate(pattern string) (string, error) {
 			case d == '}':
 				out.WriteString(`\}`)
 				atom = true
+				anchor = false
+			case d == '|':
+				if out.Len() == starts[len(starts)-1] {
+					return "", fmt.Errorf("empty (sub)expression")
+				}
+				out.WriteByte('|')
+				starts[len(starts)-1] = out.Len()
+				barred[len(barred)-1] = true
+				atom = false
+				anchor = true
+			case d == '+' || d == '?':
+				if atom {
+					out.WriteByte(d)
+					atom = false
+				} else {
+					out.WriteByte('\\')
+					out.WriteByte(d)
+					atom = true
+				}
 				anchor = false
 			case rex.IsLetter(d):
 				out.WriteByte('\\')
@@ -170,6 +205,9 @@ func translate(pattern string) (string, error) {
 	}
 	if groups != 0 {
 		return "", fmt.Errorf("unmatched \\(")
+	}
+	if out.Len() == starts[0] && barred[0] {
+		return "", fmt.Errorf("empty (sub)expression")
 	}
 	return out.String(), nil
 }
