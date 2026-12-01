@@ -65,12 +65,18 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		return p.failRead(err, "the patch input")
 	}
 
-	format := detectFormat(string(data), opts)
+	text := string(data)
+	if first, _, ok := strings.Cut(text, "\n"); ok && strings.HasSuffix(first, "\r") {
+		text = strings.ReplaceAll(text, "\r\n", "\n")
+		p.messagef("(Stripping trailing CRs from patch.)\n")
+	}
+
+	format := detectFormat(text, opts)
 	if format == diff.UnknownPatch {
 		stdopts.Errorf(p.Runtime, "patch", "only garbage was found in the patch input")
 		return &coreutils.ExitError{Code: 2}
 	}
-	patches, err := parsePatches(string(data), format)
+	patches, err := parsePatches(text, format)
 	if err != nil {
 		stdopts.Errorf(p.Runtime, "patch", "%v", err)
 		return &coreutils.ExitError{Code: 2}
