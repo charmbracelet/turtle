@@ -636,6 +636,87 @@ func TestRunNonSeekableInput(t *testing.T) {
 	}
 }
 
+// statFile is a file whose Stat reports a fixed mode and size, like a FIFO or
+// a /proc file. Its Seek fails when noSeek is set.
+type statFile struct {
+	*strings.Reader
+	mode   fs.FileMode
+	size   int64
+	noSeek bool
+}
+
+func (f statFile) Stat() (fs.FileInfo, error) {
+	return statInfo{mode: f.mode, size: f.size}, nil
+}
+
+func (statFile) Close() error { return nil }
+
+func (f statFile) Seek(offset int64, whence int) (int64, error) {
+	if f.noSeek {
+		return 0, errors.New("illegal seek")
+	}
+	return f.Reader.Seek(offset, whence)
+}
+
+// statFS opens every name as file.
+type statFS struct {
+	fsx.FS
+	file statFile
+}
+
+func (fsys statFS) Open(string) (fs.File, error) { return fsys.file, nil }
+
+// statInfo describes a statFile.
+type statInfo struct {
+	mode fs.FileMode
+	size int64
+}
+
+func (statInfo) Name() string        { return "f.txt" }
+func (i statInfo) Size() int64       { return i.size }
+func (i statInfo) Mode() fs.FileMode { return i.mode }
+func (statInfo) ModTime() time.Time  { return time.Time{} }
+func (statInfo) IsDir() bool         { return false }
+func (statInfo) Sys() any            { return nil }
+
+func TestRunUnseekableLastPortion(t *testing.T) {
+	tests := []struct {
+		Name string
+		file statFile
+		Args []string
+		Want string
+	}{
+		{
+			Name: "last lines of a FIFO",
+			file: statFile{Reader: strings.NewReader("a\nb\nc\n"), mode: fs.ModeNamedPipe, noSeek: true},
+			Args: []string{"-n", "2"},
+			Want: "b\nc\n",
+		},
+		{
+			Name: "from a byte of a FIFO",
+			file: statFile{Reader: strings.NewReader("a\nb\nc\n"), mode: fs.ModeNamedPipe, noSeek: true},
+			Args: []string{"-c", "+3"},
+			Want: "b\nc\n",
+		},
+		{
+			Name: "last line of a regular file reporting no size",
+			file: statFile{Reader: strings.NewReader("1\n2\n3\n"), mode: 0o444},
+			Args: []string{"-n", "1"},
+			Want: "3\n",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.Name, func(t *testing.T) {
+			testutil.Once(t, New, testutil.Case{
+				FS:   statFS{FS: testutil.ReaderFS(nil), file: test.file},
+				Args: append(test.Args, "f.txt"),
+				Want: test.Want,
+			})
+		})
+	}
+}
+
 func TestRunLinesAcrossChunks(t *testing.T) {
 	const line = "123456789\n" // 10 bytes
 	data := strings.Repeat(line, 1000)
