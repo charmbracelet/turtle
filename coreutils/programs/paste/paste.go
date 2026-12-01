@@ -53,9 +53,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		return &coreutils.ExitError{Code: 2}
 	}
 	if len(operands) == 0 {
-		stdopts.Errorf(p.Runtime, "paste", "missing operand")
-		stdopts.TryHelp(p.Runtime, "paste")
-		return &coreutils.ExitError{Code: 2}
+		operands = []string{"-"}
 	}
 
 	if opts.serial {
