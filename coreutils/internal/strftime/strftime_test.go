@@ -23,6 +23,9 @@ func TestStrftime(t *testing.T) {
 		fri2016  = time.Date(2016, 1, 1, 12, 0, 0, 0, time.UTC)
 		frac     = time.Date(2020, 7, 21, 14, 19, 13, 489392193, time.FixedZone("IST", 5*3600+30*60))
 		odd      = time.Date(1901, 1, 1, 12, 0, 0, 0, time.FixedZone("LMT", -(4*3600+56*60+2)))
+		stamp    = time.Date(2024, 3, 5, 7, 8, 9, 123456789, time.UTC)
+		tenth    = time.Date(2024, 3, 5, 7, 8, 9, 120000000, time.UTC)
+		year5    = time.Date(5, 1, 2, 3, 4, 5, 0, time.UTC)
 	)
 
 	tests := []struct {
@@ -86,11 +89,54 @@ func TestStrftime(t *testing.T) {
 		{name: "%:::z keeps the seconds", t: odd, format: "%:::z", want: "-04:56:02"},
 		{name: "%:z in UTC", t: nov, format: "%:z", want: "+00:00"},
 		{name: "the O modifier before a zone", t: june, format: "%O:z", want: "-07:00"},
-		{name: "an unknown conversion with colons is copied as is", t: june, format: "%:q", want: "%:q"},
+		{name: "an unknown conversion with colons is copied as is", t: june, format: "%:Q", want: "%:Q"},
 		{name: "a trailing colon conversion", t: june, format: "%:", want: "%:"},
 		{name: "%z in UTC", t: nov, format: "%z", want: "+0000"},
 		{name: "%Z in UTC", t: nov, format: "%Z", want: "UTC"},
 		{name: "%%", t: june, format: "100%%", want: "100%"},
+
+		{name: "%s and a width of milliseconds", t: stamp, format: "%s%3N", want: "1709622489123"},
+		{name: "%-d without padding", t: stamp, format: "%-d", want: "5"},
+		{name: "%_d padded with spaces", t: stamp, format: "%_d", want: " 5"},
+		{name: "%-I and %p", t: stamp, format: "%-I:%M %p", want: "7:08 AM"},
+		{name: "%^a in uppercase", t: stamp, format: "%^a", want: "TUE"},
+		{name: "%#Z in lowercase", t: stamp, format: "%#Z", want: "utc"},
+		{name: "%#a in uppercase", t: stamp, format: "%#a", want: "TUE"},
+		{name: "%#A in uppercase", t: stamp, format: "%#A", want: "TUESDAY"},
+		{name: "%^A in uppercase", t: stamp, format: "%^A", want: "TUESDAY"},
+		{name: "%#p in lowercase", t: stamp, format: "%#p", want: "am"},
+		{name: "%^p in uppercase", t: stamp, format: "%^p", want: "AM"},
+		{name: "%P in lowercase", t: stamp, format: "%P", want: "am"},
+		{name: "%^P keeps the case", t: stamp, format: "%^P", want: "am"},
+		{name: "%10Y padded with zeros", t: stamp, format: "%10Y", want: "0000002024"},
+		{name: "%Y of a year before 1000", t: year5, format: "%Y", want: "0005"},
+		{name: "%-Y of a year before 1000", t: year5, format: "%-Y", want: "5"},
+		{name: "%_Y of a year before 1000", t: year5, format: "%_Y", want: "   5"},
+		{name: "%_H padded with spaces", t: stamp, format: "%_H", want: " 7"},
+		{name: "%k padded with spaces", t: stamp, format: "%k", want: " 7"},
+		{name: "%l padded with spaces", t: stamp, format: "%l", want: " 7"},
+		{name: "%0e padded with zeros", t: stamp, format: "%0e", want: "05"},
+		{name: "%5e with a width", t: stamp, format: "%5e", want: "    5"},
+		{name: "%010e with a width", t: stamp, format: "%010e", want: "0000000005"},
+		{name: "%-j without padding", t: stamp, format: "%-j", want: "65"},
+		{name: "%q the quarter of the year", t: stamp, format: "%q", want: "1"},
+		{name: "%3q with a width", t: stamp, format: "%3q", want: "001"},
+		{name: "%10a padded with spaces", t: stamp, format: "%10a", want: "       Tue"},
+		{name: "%-10a without padding", t: stamp, format: "%-10a", want: "Tue"},
+		{name: "%010a padded with zeros", t: stamp, format: "%010a", want: "0000000Tue"},
+		{name: "%10D pads a composite conversion", t: stamp, format: "%10D", want: "  03/05/24"},
+		{name: "%-10T without padding", t: stamp, format: "%-10T", want: "07:08:09"},
+		{name: "%1N the first digit", t: stamp, format: "%1N", want: "1"},
+		{name: "%-N without padding", t: stamp, format: "%-N", want: "123456789"},
+		{name: "%06N the first six digits", t: stamp, format: "%06N", want: "123456"},
+		{name: "%12N completed with zeros", t: stamp, format: "%12N", want: "123456789000"},
+		{name: "%0N with no width", t: stamp, format: "%0N", want: "123456789"},
+		{name: "%_N drops the trailing zeros", t: tenth, format: "%_N", want: "12       "},
+		{name: "%-10N drops the trailing zeros", t: tenth, format: "%-10N", want: "12"},
+		{name: "%_3N with a width", t: tenth, format: "%_3N", want: "12 "},
+		{name: "%+e pads with zeros", t: stamp, format: "%+e", want: "05"},
+		{name: "%F of a year before 1000", t: year5, format: "%F", want: "0005-01-02"},
+		{name: "%c of a year before 1000", t: year5, format: "%c", want: "Sun Jan  2 03:04:05 5"},
 
 		{name: "%I at noon", t: noon, format: "%I", want: "12"},
 		{name: "%p at noon", t: noon, format: "%p", want: "PM"},
@@ -109,7 +155,7 @@ func TestStrftime(t *testing.T) {
 
 		{name: "the E modifier is ignored", t: nov, format: "%Ey %Ex %Ec", want: "91 11/02/91 Sat Nov  2 13:36:16 1991"},
 		{name: "the O modifier is ignored", t: june, format: "%OY %Oy %Od", want: "1990 90 26"},
-		{name: "an unknown conversion is copied as is", t: june, format: "%q", want: "%q"},
+		{name: "an unknown conversion is copied as is", t: june, format: "%Q", want: "%Q"},
 		{name: "a trailing percent sign", t: june, format: "100%", want: "100%"},
 		{name: "a trailing E modifier", t: june, format: "x%E", want: "x%E"},
 		{name: "text without conversions", t: june, format: "date and time", want: "date and time"},

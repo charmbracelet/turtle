@@ -68,6 +68,8 @@
   runtime exposes a clock to read but none to set.
 * The GNU `-r` (`--reference`) option, which displays the modification time
   of a file, is also supported.
+* The `%z`, `%:z`, `%::z` and `%:::z` conversions ignore the flags and the
+  field width of the format, unlike the other conversions.
 
 ### dd
 
