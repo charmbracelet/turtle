@@ -487,6 +487,16 @@ func TestRunFiles(t *testing.T) {
 			WantErr: "0+1 records in\n0+1 records out\n",
 		},
 		{
+			Name:  "repeated conv operands accumulate",
+			Stdin: strings.NewReader("AB"),
+			Args:  []string{"of=out.txt", "conv=notrunc", "conv=fsync"},
+			Files: map[string]string{"out.txt": "0123456789"},
+			WantFiles: map[string]string{
+				"out.txt": "AB23456789",
+			},
+			WantErr: "0+1 records in\n0+1 records out\n",
+		},
+		{
 			Name:  "seek writes past the preserved blocks",
 			Stdin: strings.NewReader("XY"),
 			Args:  []string{"of=out.txt", "seek=1", "obs=4"},
@@ -985,6 +995,11 @@ func TestRunInvalidOperands(t *testing.T) {
 			Name:    "excl and nocreat",
 			Args:    []string{"conv=excl,nocreat"},
 			WantErr: "dd: cannot combine excl and nocreat\n",
+		},
+		{
+			Name:    "lcase and ucase across two conv operands",
+			Args:    []string{"conv=ucase", "conv=lcase"},
+			WantErr: "dd: cannot combine lcase and ucase\n",
 		},
 		{
 			Name:    "an unknown option",

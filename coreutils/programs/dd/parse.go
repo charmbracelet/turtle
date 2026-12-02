@@ -82,11 +82,17 @@ func parseOperands(args []string) (*options, error) {
 		case "of":
 			op.output = val
 		case "conv":
-			op.conv, err = parseConversions(val)
+			var set convSet
+			set, err = parseConversions(val)
+			op.conv |= set
 		case "iflag":
-			op.iflags, err = parseFlags(val, "input flag")
+			var set flagSet
+			set, err = parseFlags(val, "input flag")
+			op.iflags |= set
 		case "oflag":
-			op.oflags, err = parseFlags(val, "output flag")
+			var set flagSet
+			set, err = parseFlags(val, "output flag")
+			op.oflags |= set
 		case "status":
 			op.status, err = parseStatus(val)
 		case "ibs", "obs", "bs", "cbs":
