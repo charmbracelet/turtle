@@ -295,6 +295,9 @@ func New(opts ...Option) func(interp.ExecHandlerFunc) interp.ExecHandlerFunc {
 			build, ok := commandBuilders[program]
 			if ok {
 				hc := interp.HandlerCtx(ctx)
+				if hc.Stdin == nil {
+					hc.Stdin = nullReader{}
+				}
 				h := &handler{next: next, hc: hc, priority: c.priority}
 				if h.preferSystem(program, hc.Dir, hc.Env) {
 					return next(ctx, args)
