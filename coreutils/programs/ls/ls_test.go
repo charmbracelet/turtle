@@ -1499,6 +1499,10 @@ func TestRunMultipleOperands(t *testing.T) {
 		"dir/f":   {Mode: 0o644, ModTime: now.recent},
 		"other":   {Mode: dirMode(0o755), ModTime: now.recent},
 		"other/g": {Mode: 0o644, ModTime: now.recent},
+		"old":     {Mode: 0o644, ModTime: now.old},
+		"new":     {Mode: 0o644, ModTime: now.recent},
+		"a.log":   {Mode: 0o644, ModTime: now.old},
+		"z.log":   {Mode: 0o644, ModTime: now.recent},
 	}
 
 	runCases(t, []testCase{
@@ -1532,6 +1536,42 @@ func TestRunMultipleOperands(t *testing.T) {
 			files:   files,
 			args:    []string{"-1", "other", "dir"},
 			wantOut: "dir:\nf\n\nother:\ng\n",
+		},
+		{
+			name:    "-t sorts the file operands by time",
+			files:   files,
+			args:    []string{"-t", "old", "new"},
+			wantOut: "new\nold\n",
+		},
+		{
+			name:    "-t sorts the file operands against their names",
+			files:   files,
+			args:    []string{"-1", "-t", "a.log", "z.log"},
+			wantOut: "z.log\na.log\n",
+		},
+		{
+			name:    "-tr sorts the file operands by reversed time",
+			files:   files,
+			args:    []string{"-tr", "new", "old"},
+			wantOut: "old\nnew\n",
+		},
+		{
+			name:    "-r sorts the file operands in reverse name order",
+			files:   files,
+			args:    []string{"-1", "-r", "a.txt", "z.txt"},
+			wantOut: "z.txt\na.txt\n",
+		},
+		{
+			name:    "-U keeps the file operands in the order given",
+			files:   files,
+			args:    []string{"-1", "-U", "z.txt", "a.txt"},
+			wantOut: "z.txt\na.txt\n",
+		},
+		{
+			name:    "-r sorts the directory operands in reverse name order",
+			files:   files,
+			args:    []string{"-1", "-r", "dir", "other"},
+			wantOut: "other:\ng\n\ndir:\nf\n",
 		},
 	})
 }
