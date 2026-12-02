@@ -59,6 +59,19 @@ func TestRunDefaults(t *testing.T) {
 			Absent: []string{"f.txt"},
 		},
 		{
+			Name:   "a dangling symbolic link is removed",
+			FS:     fsx.MemoryFS{"dang": {Data: []byte("nowhere"), Mode: fs.ModeSymlink | 0o777}},
+			Args:   []string{"dang"},
+			Absent: []string{"dang"},
+		},
+		{
+			Name:    "a symbolic link to a directory is removed without its target",
+			FS:      fsx.MemoryFS{"d/f.txt": {Data: []byte("f")}, "link": {Data: []byte("d"), Mode: fs.ModeSymlink | 0o777}},
+			Args:    []string{"link"},
+			Absent:  []string{"link"},
+			Present: []string{"d/f.txt"},
+		},
+		{
 			Name:   "redundant separators are dropped",
 			FS:     fsx.MemoryFS{"a/f.txt": {Data: []byte("f")}},
 			Args:   []string{"a//f.txt"},
@@ -127,6 +140,16 @@ func TestRunDefaults(t *testing.T) {
 
 func TestRunForce(t *testing.T) {
 	tests := []testutil.Case{
+		{
+			Name: "a dangling symbolic link is removed",
+			FS:   fsx.MemoryFS{"dang": {Data: []byte("nowhere"), Mode: fs.ModeSymlink | 0o777}},
+			Args: []string{"-f", "dang"},
+			Check: func(t *testing.T, rt *coreutils.Runtime) {
+				if _, err := rt.FS.Lstat("dang"); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("Lstat(%q) error = %v, want fs.ErrNotExist", "dang", err)
+				}
+			},
+		},
 		{
 			Name: "a missing file is silent",
 			FS:   fsx.MemoryFS{},
@@ -230,6 +253,13 @@ func TestRunRecursive(t *testing.T) {
 			FS:     fsx.MemoryFS{"d": {Mode: fs.ModeDir}, "d/f.txt": {Data: []byte("f")}},
 			Args:   []string{"-r", "d"},
 			Absent: []string{"d", "d/f.txt"},
+		},
+		{
+			Name:    "removes a symbolic link to a directory without its entries",
+			FS:      fsx.MemoryFS{"precious/f": {Data: []byte("f")}, "tree/link": {Data: []byte("../precious"), Mode: fs.ModeSymlink | 0o777}},
+			Args:    []string{"-rf", "tree"},
+			Absent:  []string{"tree", "tree/link"},
+			Present: []string{"precious/f"},
 		},
 		{
 			Name:   "removes an explicit empty directory",

@@ -6,8 +6,8 @@
 //
 // A removal is only confirmed with -i: detecting that the standard input is
 // a terminal isn't supported, so write-protected files are removed without
-// prompting. Symbolic links aren't supported by the file systems used here
-// either, so an operand naming one is handled as its target.
+// prompting. A symbolic link is removed itself, never the entries of the
+// directory it points to, as with unlink(2).
 package rm
 
 import (
@@ -100,9 +100,10 @@ func (p *Prog) removeOperand(ctx context.Context, operand string, opts options) 
 
 // removeEntry removes the entry named by name, which display shows in
 // diagnostics and prompts. A directory is descended into with -r or -R, and
-// only an empty one is removed with -d alone.
+// only an empty one is removed with -d alone. A symbolic link is never
+// descended into, even when it points to a directory.
 func (p *Prog) removeEntry(ctx context.Context, name, display string, opts options) error {
-	fi, err := fs.Stat(p.FS, name)
+	fi, err := p.FS.Lstat(name)
 	if err != nil {
 		if opts.force && errors.Is(err, fs.ErrNotExist) {
 			return nil
