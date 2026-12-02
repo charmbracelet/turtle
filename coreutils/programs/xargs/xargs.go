@@ -809,6 +809,10 @@ func splitLines(ctx context.Context, data []byte, eof string) ([]string, error) 
 		if err != nil {
 			return err
 		}
+		if len(content) == 0 {
+			line = line[:0]
+			return nil
+		}
 		if eof != "" && string(content) == eof {
 			stopped = true
 			return nil
@@ -894,6 +898,9 @@ func splitLogicalLines(ctx context.Context, data []byte, eof string) ([]string, 
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if len(arg) == 0 {
+			continue
 		}
 		if eof != "" && string(arg) == eof {
 			break

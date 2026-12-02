@@ -297,11 +297,18 @@ func TestInsertMode(t *testing.T) {
 			wantCmds: []string{"echo [a]", "echo [b]"},
 		},
 		{
-			name:     "whitespace-only line is an empty argument",
+			name:     "whitespace-only line is ignored",
 			stdin:    strings.NewReader("a\n \nb\n"),
 			args:     []string{"-I", "{}", "echo", "[{}]"},
 			exec:     newExec(),
-			wantCmds: []string{"echo [a]", "echo []", "echo [b]"},
+			wantCmds: []string{"echo [a]", "echo [b]"},
+		},
+		{
+			name:     "whitespace-only input runs nothing with -r",
+			stdin:    strings.NewReader(" \n"),
+			args:     []string{"-r", "-I", "{}", "echo", "[{}]"},
+			exec:     newExec(),
+			wantCmds: nil,
 		},
 		{
 			name:     "no quote processing",
@@ -384,6 +391,13 @@ func TestLinesMode(t *testing.T) {
 		{
 			name:     "trailing blanks at the end of input",
 			stdin:    strings.NewReader("a \n"),
+			args:     []string{"-L", "1", "echo"},
+			exec:     newExec(),
+			wantCmds: []string{"echo a"},
+		},
+		{
+			name:     "whitespace-only line at the end of input is ignored",
+			stdin:    strings.NewReader("a\n \n"),
 			args:     []string{"-L", "1", "echo"},
 			exec:     newExec(),
 			wantCmds: []string{"echo a"},
