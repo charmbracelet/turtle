@@ -659,6 +659,12 @@ func TestRunSizes(t *testing.T) {
 			WantErr: "1+1 records in\n1+1 records out\n",
 		},
 		{
+			Name:    "a zero factor warns and makes the count zero",
+			Stdin:   strings.NewReader("0123456789"),
+			Args:    []string{"count=0x3"},
+			WantErr: "dd: warning: '0x' is a zero multiplier; use '00x' if that is intended\n0+0 records in\n0+0 records out\n",
+		},
+		{
 			Name:    "KiB is the binary k",
 			Stdin:   strings.NewReader("0123456789"),
 			Args:    []string{"ibs=1KiB", "count=1"},
@@ -952,6 +958,11 @@ func TestRunInvalidOperands(t *testing.T) {
 			WantErr: "dd: invalid number '0'\n",
 		},
 		{
+			Name:    "a zero factor in a block size",
+			Args:    []string{"bs=0x2"},
+			WantErr: "dd: warning: '0x' is a zero multiplier; use '00x' if that is intended\ndd: invalid number '0x2'\n",
+		},
+		{
 			Name:    "an invalid count",
 			Args:    []string{"count=x2"},
 			WantErr: "dd: invalid number 'x2'\n",
@@ -1124,7 +1135,7 @@ func TestParseExpr(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.expr, func(t *testing.T) {
-			n, inBytes, err := parseExpr(test.expr)
+			n, inBytes, err := parseExpr(&coreutils.Runtime{}, test.expr)
 			if test.wantErr {
 				if err == nil {
 					t.Errorf("parseExpr(%q) = %d, want an error", test.expr, n)

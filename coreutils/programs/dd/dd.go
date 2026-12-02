@@ -50,7 +50,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	if done, err := p.standardOptions(args); done {
 		return err
 	}
-	op, err := parseOperands(args)
+	op, err := parseOperands(p.Runtime, args)
 	if err == nil {
 		err = op.finalize()
 	}
