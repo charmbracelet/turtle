@@ -179,6 +179,9 @@ func (a *archiver) extractEntry(ctx context.Context, tr *tar.Reader, name string
 		if target == "" {
 			return errors.New("empty hard link target")
 		}
+		if err := a.refuseSymlink(target); err != nil {
+			return err
+		}
 		if err := mkdirAll(a.rt.FS, parent, 0o777&^a.rt.Umask.Perm()); err != nil {
 			return err
 		}
@@ -222,7 +225,7 @@ func (a *archiver) refuseSymlink(name string) error {
 }
 
 // retryLinks creates the hard links whose targets weren't extracted yet,
-// reporting the ones which still fail. The symlink check runs again since an
+// reporting the ones which still fail. The symlink checks run again since an
 // entry may have created one in the meantime.
 func (a *archiver) retryLinks(links []pendingLink) {
 	for len(links) > 0 {
@@ -230,6 +233,10 @@ func (a *archiver) retryLinks(links []pendingLink) {
 		progress := false
 		for _, l := range links {
 			if err := a.refuseSymlink(l.name); err != nil {
+				a.fail(l.name, err)
+				continue
+			}
+			if err := a.refuseSymlink(l.target); err != nil {
 				a.fail(l.name, err)
 				continue
 			}
