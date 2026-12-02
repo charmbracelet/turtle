@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 
 	"charm.land/turtle/coreutils/internal/diff"
 )
@@ -138,6 +139,11 @@ func (r *runner) writeResult(target string, out []string, exists bool, pr diff.P
 			return r.p.FS.Remove(target)
 		}
 		return nil
+	}
+	if !exists {
+		if err := r.p.mkdirParents(target); err != nil {
+			return err
+		}
 	}
 	return r.p.writeFile(target, out, exists)
 }
@@ -336,6 +342,22 @@ func (p *Prog) writeFile(path string, out []string, exists bool) error {
 		}
 	}
 	return nil
+}
+
+// mkdirParents creates the missing directories above the path of a new
+// file.
+func (p *Prog) mkdirParents(name string) error {
+	dir := path.Dir(name)
+	if dir == name {
+		return nil
+	}
+	if _, err := fs.Stat(p.FS, dir); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err := p.mkdirParents(dir); err != nil {
+		return err
+	}
+	return p.FS.Mkdir(dir, 0o777&^p.Umask.Perm())
 }
 
 // appendFile appends the lines to the output file, creating it when

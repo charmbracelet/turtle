@@ -1,6 +1,7 @@
 package patch
 
 import (
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -556,6 +557,21 @@ func TestRunCreateDelete(t *testing.T) {
 			Args:      []string{"-p0"},
 			WantErr:   "patching file new.txt\n",
 			WantFiles: map[string]string{"new.txt": "hello\n"},
+		})
+	})
+
+	t.Run("a new file in missing directories", func(t *testing.T) {
+		testutil.Once(t, New, testutil.Case{
+			Name: "creation with parents",
+			Stdin: strings.NewReader("--- /dev/null\n" +
+				"+++ b/d/e/f\n" +
+				"@@ -0,0 +1 @@\n+hello\n"),
+			FS:        fsx.MemoryFS{},
+			Umask:     0o027,
+			Args:      []string{"-p1"},
+			WantErr:   "patching file d/e/f\n",
+			WantFiles: map[string]string{"d/e/f": "hello\n"},
+			WantMode:  map[string]fs.FileMode{"d": fs.ModeDir | 0o750, "d/e": fs.ModeDir | 0o750},
 		})
 	})
 
