@@ -98,6 +98,12 @@ func TestRunTranslate(t *testing.T) {
 			Want:  "x\xffb",
 		},
 		{
+			Name:  "an incomplete character at the end of the input is written",
+			Stdin: strings.NewReader("abc\xc3"),
+			Args:  []string{"a", "x"},
+			Want:  "xbc\xc3",
+		},
+		{
 			Name:  "an invalid byte at the end of the input is final",
 			Stdin: strings.NewReader("a\xff"),
 			Args:  []string{`\377`, "y"},
