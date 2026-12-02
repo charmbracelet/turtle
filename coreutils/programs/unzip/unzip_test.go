@@ -10,6 +10,9 @@ import (
 	"hash/crc32"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -394,6 +397,37 @@ func TestUnzipOverwrite(t *testing.T) {
 			t.Errorf("exit = %d, want 0", res.exit)
 		}
 		wantData(t, fsys, map[string]string{"a.txt": "alpha\n", "b.txt": "bravo\n"})
+	})
+
+	t.Run("a directory replaced by a link keeps its target's mode", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symbolic links need privileges on Windows")
+		}
+		dir := t.TempDir()
+		out := filepath.Join(dir, "out")
+		if err := os.Mkdir(out, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		archive := filepath.Join(dir, "a.zip")
+		data := zipData(t,
+			entry{name: "s/", mode: fs.ModeDir | 0o777},
+			entry{name: "s", data: "out", mode: fs.ModeSymlink | 0o777, store: true},
+		)
+		if err := os.WriteFile(archive, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		rt := &coreutils.Runtime{Stdout: &stdout, Stderr: &stderr, FS: fsx.SystemFS("")}
+		if err := New(rt).Run(t.Context(), "-o", "-d", dir, archive); err != nil {
+			t.Fatalf("Run() error = %v, stderr = %q", err, stderr.String())
+		}
+		info, err := os.Stat(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o755 {
+			t.Errorf("out mode = %o, want 755 kept", got)
+		}
 	})
 
 	t.Run("the r answer extracts under a new name", func(t *testing.T) {
@@ -798,6 +832,42 @@ func TestUnzipErrors(t *testing.T) {
 			t.Errorf("stderr = %q, want %q", res.stderr, want)
 		}
 		wantData(t, fsys, nil, "evil", "../evil")
+	})
+
+	t.Run("a file through a symbolic link is refused", func(t *testing.T) {
+		data := zipData(t,
+			entry{name: "s", data: "out", mode: fs.ModeSymlink | 0o777, store: true},
+			entry{name: "s/sub/evil", data: "PWNED\n"},
+		)
+		fsys := fsx.MemoryFS{"a.zip": {Data: data, Mode: 0o644}, "out/sub/x": {Data: []byte("x")}}
+		res, fsys := run(t, fsys, nil, "a.zip")
+
+		if res.exit != 1 {
+			t.Errorf("exit = %d, want 1", res.exit)
+		}
+		if want := "unzip: s/sub/evil: refusing to extract through symbolic link 's'\n"; res.stderr != want {
+			t.Errorf("stderr = %q, want %q", res.stderr, want)
+		}
+		wantData(t, fsys, map[string]string{"out/sub/x": "x"}, "out/sub/evil")
+	})
+
+	t.Run("a directory through a symbolic link is refused", func(t *testing.T) {
+		data := zipData(t,
+			entry{name: "s", data: "out", mode: fs.ModeSymlink | 0o777, store: true},
+			entry{name: "s/sub/", mode: fs.ModeDir | 0o777},
+		)
+		fsys := fsx.MemoryFS{"a.zip": {Data: data, Mode: 0o644}, "out/sub/x": {Data: []byte("x")}}
+		res, fsys := run(t, fsys, nil, "a.zip")
+
+		if res.exit != 1 {
+			t.Errorf("exit = %d, want 1", res.exit)
+		}
+		if want := "unzip: s/sub/: refusing to extract through symbolic link 's'\n"; res.stderr != want {
+			t.Errorf("stderr = %q, want %q", res.stderr, want)
+		}
+		if _, ok := fsys["out/sub"]; ok {
+			t.Error("out/sub: attributes set through the symbolic link")
+		}
 	})
 
 	t.Run("every leading slash is dropped", func(t *testing.T) {

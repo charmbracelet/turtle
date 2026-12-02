@@ -477,7 +477,9 @@
   clock the local files were written by.
 * Extraction refuses the members holding a `..` component, instead of
   skipping the component as Info-ZIP does, and never writes through a
-  symbolic link in the way of a member.
+  symbolic link in the way of a member. A member whose path goes through a
+  symbolic link is refused with exit status 1, where Info-ZIP reports a
+  checkdir error and exits 2.
 * The listing formats of `-l` and `-v` reproduce the Info-ZIP columns, but
   member comments are not listed, and the reports of `-t` on a failed
   member don't detail the failure the way its own diagnostics do.
