@@ -401,6 +401,7 @@ type runner struct {
 	lineNum     int
 	atLast      bool
 	hasTerm     bool
+	missingNL   bool // the last record written lacked its separator
 	substituted bool
 	quitting    bool
 	pending     []pendingOut
@@ -438,6 +439,16 @@ func (r *runner) lineOut(line string) string {
 	return line
 }
 
+// writeLine writes a record to the output, leaving off the separator it
+// lacked in the input. The separator is written before any later output.
+func (r *runner) writeLine(line string) error {
+	if err := r.write(r.lineOut(line)); err != nil {
+		return err
+	}
+	r.missingNL = !r.hasTerm
+	return nil
+}
+
 // cycles runs the script against the records of one input stream, until the
 // input ends or a command quits, reporting whether the script quit.
 func (r *runner) cycles() (bool, error) {
@@ -468,7 +479,7 @@ func (r *runner) cycles() (bool, error) {
 			// The a, r and R text is written after copying the pattern
 			// space when reaching the end of the script.
 			if !r.quiet {
-				if err := r.write(r.lineOut(r.pattern)); err != nil {
+				if err := r.writeLine(r.pattern); err != nil {
 					return false, err
 				}
 			}
@@ -482,7 +493,7 @@ func (r *runner) cycles() (bool, error) {
 				return false, err
 			}
 			if !r.quiet {
-				if err := r.write(r.lineOut(r.pattern)); err != nil {
+				if err := r.writeLine(r.pattern); err != nil {
 					return false, err
 				}
 			}
@@ -580,7 +591,7 @@ func (r *runner) exec() (ctrl, error) {
 			}
 		case 'n':
 			if !r.quiet {
-				if err := r.write(r.lineOut(r.pattern)); err != nil {
+				if err := r.writeLine(r.pattern); err != nil {
 					return ctrlEnd, err
 				}
 			}
@@ -604,12 +615,16 @@ func (r *runner) exec() (ctrl, error) {
 			r.pattern += r.sep + line
 			r.lineNum, r.atLast, r.hasTerm, r.substituted = r.lineNum+1, last, hasTerm, false
 		case 'p':
-			if err := r.write(r.lineOut(r.pattern)); err != nil {
+			if err := r.writeLine(r.pattern); err != nil {
 				return ctrlEnd, err
 			}
 		case 'P':
-			line, _, _ := strings.Cut(r.pattern, r.sep)
-			if err := r.write(r.lineOut(line)); err != nil {
+			line, _, cut := strings.Cut(r.pattern, r.sep)
+			if cut {
+				if err := r.write(line + r.sep); err != nil {
+					return ctrlEnd, err
+				}
+			} else if err := r.writeLine(line); err != nil {
 				return ctrlEnd, err
 			}
 		case 'q':
@@ -795,7 +810,7 @@ func (r *runner) substitute(s *subst) error {
 	r.substituted = true
 
 	if s.print {
-		if err := r.write(r.lineOut(r.pattern)); err != nil {
+		if err := r.writeLine(r.pattern); err != nil {
 			return err
 		}
 	}
@@ -1025,8 +1040,13 @@ func (r *runner) writeTo(name string, s string) error {
 	return nil
 }
 
-// write writes a line to the output of the run.
+// write writes a line to the output of the run, first completing the last
+// record when it was written without its separator.
 func (r *runner) write(s string) error {
+	if r.missingNL {
+		s = r.sep + s
+		r.missingNL = false
+	}
 	if _, err := io.WriteString(r.out, s); err != nil {
 		return fmt.Errorf("write error: %v", err)
 	}
