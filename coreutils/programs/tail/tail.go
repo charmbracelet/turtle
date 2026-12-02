@@ -876,10 +876,18 @@ func (p *Prog) open(in input.Input) (io.ReadCloser, fsx.SeekFile, error) {
 		return nil, nil, err
 	}
 	var seek fsx.SeekFile
-	if s, ok := f.(fsx.SeekFile); ok {
+	if s, ok := f.(fsx.SeekFile); ok && seekable(s) {
 		seek = s
 	}
 	return f, seek, nil
+}
+
+// seekable reports whether f is a regular file with a size to seek within.
+// Pipes and /proc files can't be seeked, and some report no size: those are
+// read sequentially.
+func seekable(f fsx.SeekFile) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0
 }
 
 // stdinIsPipe reports whether the standard input is a FIFO or a pipe, which
