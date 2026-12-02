@@ -161,6 +161,9 @@ func (p *Prog) copyFile(ctx context.Context, e fsop.Pair, fi fs.FileInfo, opts o
 		return fmt.Errorf("cannot stat '%s': %v", e.DstName, patherr.Unwrap(err))
 	}
 	if err == nil {
+		if sameFile(fi, dfi) {
+			return fmt.Errorf("'%s' and '%s' are the same file", e.SrcName, e.DstName)
+		}
 		switch {
 		case opts.clobber == clobberSkip:
 			return errSkipped
@@ -226,6 +229,11 @@ func (p *Prog) copySymlink(e fsop.Pair, fi fs.FileInfo, opts options) error {
 		return fmt.Errorf("cannot stat '%s': %v", e.DstName, patherr.Unwrap(err))
 	}
 	if err == nil {
+		if dlfi, lerr := p.FS.Lstat(e.Dst); lerr == nil {
+			if srcFi, serr := fs.Stat(p.FS, e.Src); serr == nil && sameFile(srcFi, dlfi) {
+				return fmt.Errorf("'%s' and '%s' are the same file", e.SrcName, e.DstName)
+			}
+		}
 		switch {
 		case opts.clobber == clobberSkip:
 			return errSkipped
@@ -367,6 +375,17 @@ func (p *Prog) openDest(dst string, perm fs.FileMode, force bool) (fsx.File, err
 		}
 	}
 	return out, err
+}
+
+// sameFile reports whether two stat results describe the same file: the
+// device and inode numbers of the operating system, or the entry shared by
+// hard links in the memory file system.
+func sameFile(a, b fs.FileInfo) bool {
+	if ma, ok := a.Sys().(*fsx.MemoryFile); ok {
+		mb, ok := b.Sys().(*fsx.MemoryFile)
+		return ok && ma == mb
+	}
+	return os.SameFile(a, b)
 }
 
 // stat describes name, following a final symbolic link only when asked.
