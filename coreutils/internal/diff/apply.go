@@ -16,6 +16,7 @@ type Applier struct {
 // Outcome tells what happened to one hunk.
 type Outcome struct {
 	Offset  int // how far the hunk landed from its stated place
+	Line    int // the 1-based line the hunk landed at in the new lines
 	Fuzz    int // context lines each end gave up to match
 	Failed  bool
 	Already bool // the changes of the hunk are in the file already
@@ -28,9 +29,9 @@ type Outcome struct {
 func (a Applier) Apply(lines []string, hunks []Hunk) ([]string, []Outcome) {
 	out := slices.Clone(lines)
 	outcomes := make([]Outcome, len(hunks))
-	offset := 0
+	offset, delta := 0, 0
 	for i, h := range hunks {
-		pos, fuzz, ok := a.find(out, h, offset)
+		pos, fuzz, ok := a.find(out, h, offset+delta)
 		if !ok {
 			if a.appliedAlready(out, h) {
 				outcomes[i].Already = true
@@ -39,17 +40,19 @@ func (a Applier) Apply(lines []string, hunks []Hunk) ([]string, []Outcome) {
 			}
 			continue
 		}
-		offset = pos - statedPos(h)
+		offset = pos - delta - statedPos(h)
 		out = a.splice(out, pos, h, fuzz)
+		delta += len(h.New) - len(h.Old)
 		outcomes[i].Offset = offset
+		outcomes[i].Line = pos + 1
 		outcomes[i].Fuzz = fuzz
 	}
 	return out, outcomes
 }
 
 // find searches the position of the hunk: its stated place, moved by the
-// offset the previous hunk landed at, first, then scanning around it,
-// giving up context lines between the rounds.
+// given offset, first, then scanning around it, giving up context lines
+// between the rounds.
 func (a Applier) find(lines []string, h Hunk, offset int) (pos, fuzz int, ok bool) {
 	stated := statedPos(h) + offset
 	for f := range fuzzLimit(h) + 1 {

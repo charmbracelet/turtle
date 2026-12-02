@@ -237,6 +237,50 @@ func TestRunSearch(t *testing.T) {
 		checkFile(t, fsys, "f", "z\ny\n1\nX\n3\n4\n5\n")
 	})
 
+	t.Run("later hunk moved by the lines an earlier one adds", func(t *testing.T) {
+		a := strings.Repeat("p\nq\nr\ns\n", 10)
+		b := "p\nq\nn1\nn2\nn3\nn4\nr\ns\n" + strings.Repeat("p\nq\nr\ns\n", 6) +
+			"p\nQ\nr\ns\n" + strings.Repeat("p\nq\nr\ns\n", 2)
+		fsys := fsx.MemoryFS{"f": {Data: []byte(a)}}
+		testutil.Once(t, New, testutil.Case{
+			Name:    "shifted",
+			Stdin:   strings.NewReader(unifiedPatch("f", "f", a, b)),
+			FS:      fsys,
+			Args:    []string{"f"},
+			WantErr: "patching file f\n",
+		})
+		checkFile(t, fsys, "f", b)
+	})
+
+	t.Run("insertion moved by the lines an earlier hunk removes", func(t *testing.T) {
+		fsys := fsx.MemoryFS{"f": {Data: []byte("a\na\n\n\n\n")}}
+		testutil.Once(t, New, testutil.Case{
+			Name: "shifted insertion",
+			Stdin: strings.NewReader("--- f\n+++ f\n" +
+				"@@ -1,3 +1,2 @@\n-a\n-a\n-\n+b\n+z\n" +
+				"@@ -4,0 +4,2 @@\n+c\n+d\n"),
+			FS:      fsys,
+			Args:    []string{"f"},
+			WantErr: "patching file f\n",
+		})
+		checkFile(t, fsys, "f", "b\nz\n\nc\nd\n\n")
+	})
+
+	t.Run("offsets counted on the original lines", func(t *testing.T) {
+		fsys := fsx.MemoryFS{"f": {Data: []byte("z\ny\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n")}}
+		testutil.Once(t, New, testutil.Case{
+			Name: "offsets",
+			Stdin: strings.NewReader(unifiedPatch("f", "f",
+				"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n",
+				"1\n2\n3\nx\n4\n5\n6\n7\n8\n9\n10\nX\n12\n13\n14\n")),
+			FS:   fsys,
+			Args: []string{"f"},
+			WantErr: "patching file f\nHunk #1 succeeded at 3 (offset 2 lines).\n" +
+				"Hunk #2 succeeded at 11 (offset 2 lines).\n",
+		})
+		checkFile(t, fsys, "f", "z\ny\n1\n2\n3\nx\n4\n5\n6\n7\n8\n9\n10\nX\n12\n13\n14\n")
+	})
+
 	t.Run("hunk matching with fuzz", func(t *testing.T) {
 		fsys := fsx.MemoryFS{"f": {Data: []byte("1\n2\n3\n4\n9\n")}}
 		testutil.Once(t, New, testutil.Case{

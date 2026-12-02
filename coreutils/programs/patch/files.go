@@ -106,11 +106,11 @@ func (r *runner) report(name string, pr diff.Patch, outcomes []diff.Outcome) (ig
 			ignored = true
 			r.p.messagef("Hunk #%d ignored.\n", i+1)
 		case o.Offset != 0 && o.Fuzz != 0:
-			r.p.messagef("Hunk #%d succeeded at %d with fuzz %d (offset %d lines).\n", i+1, at+o.Offset, o.Fuzz, o.Offset)
+			r.p.messagef("Hunk #%d succeeded at %d with fuzz %d (offset %d lines).\n", i+1, o.Line, o.Fuzz, o.Offset)
 		case o.Fuzz != 0:
-			r.p.messagef("Hunk #%d succeeded at %d with fuzz %d.\n", i+1, at+o.Offset, o.Fuzz)
+			r.p.messagef("Hunk #%d succeeded at %d with fuzz %d.\n", i+1, o.Line, o.Fuzz)
 		case o.Offset != 0:
-			r.p.messagef("Hunk #%d succeeded at %d (offset %d lines).\n", i+1, at+o.Offset, o.Offset)
+			r.p.messagef("Hunk #%d succeeded at %d (offset %d lines).\n", i+1, o.Line, o.Offset)
 		}
 	}
 	if failed > 0 {
