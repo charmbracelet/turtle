@@ -339,6 +339,12 @@ func TestRunStandardInput(t *testing.T) {
 			Want:  "s1\ns2\n",
 		},
 		{
+			Name:  "no operand reads the standard input",
+			Stdin: strings.NewReader("1\n2\n3\n"),
+			Args:  []string{"-s", "-d+"},
+			Want:  "1+2+3\n",
+		},
+		{
 			Name:  "the standard input is shared circularly by dashes",
 			Stdin: strings.NewReader("1\n2\n3\n4\n"),
 			Args:  []string{"-", "-"},
@@ -438,11 +444,6 @@ func TestRunErrors(t *testing.T) {
 			Args:     []string{"-d", `a\`, "a.txt"},
 			WantErr:  "paste: delimiter list ends with an unescaped backslash: 'a\\'\nTry 'paste --help' for more information.\n",
 			WantExit: 1,
-		},
-		{
-			Name:     "missing operand",
-			WantErr:  "paste: missing operand\nTry 'paste --help' for more information.\n",
-			WantExit: 2,
 		},
 		{
 			Name:     "invalid option",
