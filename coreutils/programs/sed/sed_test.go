@@ -1179,12 +1179,22 @@ func TestRunInPlace(t *testing.T) {
 			},
 		},
 		{
-			Name: "q quits one file but not the remaining ones",
+			Name: "q quits after the file it stops on, leaving the remaining ones",
 			FS:   stringsFS(map[string]string{"one": "1\n2\n", "two": "3\n4\n"}),
 			Args: []string{"-i", "1q", "one", "two"},
 			WantFiles: map[string]string{
 				"one": "1\n",
-				"two": "3\n",
+				"two": "3\n4\n",
+			},
+		},
+		{
+			Name: "w files are created once for all the files",
+			FS:   stringsFS(map[string]string{"f1": "a1\na2\n", "f2": "b1\nb2\n"}),
+			Args: []string{"-i", "w out", "f1", "f2"},
+			WantFiles: map[string]string{
+				"f1":  "a1\na2\n",
+				"f2":  "b1\nb2\n",
+				"out": "a1\na2\nb1\nb2\n",
 			},
 		},
 		{

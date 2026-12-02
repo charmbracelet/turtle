@@ -45,10 +45,12 @@ const (
 
 // runResult holds what a run of the script asks the program to exit with:
 // the status of a q or Q command, and the failure to open an input file,
-// which takes precedence over it.
+// which takes precedence over it. quit tells that a q or Q command ended the
+// run, so no further input is processed.
 type runResult struct {
 	exit       int
 	openFailed bool
+	quit       bool
 }
 
 // pendingOut is the text or the file an a, r or R command scheduled for
@@ -204,29 +206,36 @@ func (s *source) close() {
 // the standard output when it's nil. With -s every file runs as its own
 // stream, restarting the line numbers, the ranges and the hold space.
 func (p *Prog) run(ctx context.Context, cmds []*command, files []string, o *options, quiet bool, out io.Writer) (runResult, error) {
+	of, err := p.openOutFiles(ctx, cmds)
+	if err != nil {
+		return runResult{}, err
+	}
+	defer of.close()
+	return p.runFiles(ctx, of, cmds, files, o, quiet, out)
+}
+
+// runFiles is run for the files of the script already opened in of. A quit
+// ends the run before the next file.
+func (p *Prog) runFiles(ctx context.Context, of *outFiles, cmds []*command, files []string, o *options, quiet bool, out io.Writer) (runResult, error) {
 	if out == nil {
 		out = p.Stdout
 	}
 	res := &runResult{}
 	r := &runner{
-		p:      p,
-		ctx:    ctx,
-		cmds:   cmds,
-		res:    res,
-		quiet:  quiet,
-		out:    out,
-		sep:    "\n",
-		lWidth: o.lineLength,
+		p:       p,
+		ctx:     ctx,
+		cmds:    cmds,
+		res:     res,
+		quiet:   quiet,
+		out:     out,
+		sep:     "\n",
+		lWidth:  o.lineLength,
+		writers: of.writers,
 	}
 	if o.nullData {
 		r.sep = "\x00"
 	}
 	defer r.closeFiles()
-	// The writers are closed even when opening one of them fails, so the
-	// ones already open don't leak.
-	if err := r.openWriters(); err != nil {
-		return *res, err
-	}
 
 	groups := [][]string{files}
 	if o.separate && len(files) > 0 {
@@ -246,6 +255,7 @@ func (p *Prog) run(ctx context.Context, cmds []*command, files []string, o *opti
 			return *res, err
 		}
 		if quit {
+			res.quit = true
 			return *res, nil
 		}
 	}
@@ -254,20 +264,31 @@ func (p *Prog) run(ctx context.Context, cmds []*command, files []string, o *opti
 
 // runInPlace edits each of the given files with the script. A file that
 // fails doesn't keep the ones after it from being edited, and the first
-// error is returned.
+// error is returned. A q or Q command ends the run after the file it quit
+// on, leaving the remaining ones alone, as GNU sed does.
 //
 // The script is parsed again for each file, so line numbers, ranges and
 // branches start over for every one of them, as they do for GNU sed, which
-// handles each file like a separate invocation.
+// handles each file like a separate invocation. The files written by the
+// script are opened once for all of them.
 func (p *Prog) runInPlace(ctx context.Context, script string, o *options, files []string, quiet bool) (runResult, error) {
 	var res runResult
+	cmds, err := parseScript(script, o) // validated above, so it can't fail
+	if err != nil {
+		return res, err
+	}
+	of, err := p.openOutFiles(ctx, cmds)
+	if err != nil {
+		return res, err
+	}
+	defer of.close()
 	var firstErr error
 	for _, name := range files {
-		cmds, err := parseScript(script, o) // validated above, so it can't fail
+		cmds, err = parseScript(script, o)
 		if err != nil {
 			return res, err
 		}
-		one, err := p.editInPlace(ctx, cmds, name, o, quiet)
+		one, err := p.editInPlace(ctx, of, cmds, name, o, quiet)
 		if one.openFailed {
 			res.openFailed = true
 		}
@@ -276,6 +297,9 @@ func (p *Prog) runInPlace(ctx context.Context, script string, o *options, files 
 		}
 		if err != nil && firstErr == nil {
 			firstErr = err
+		}
+		if one.quit {
+			break
 		}
 	}
 	return res, firstErr
@@ -288,7 +312,7 @@ func (p *Prog) runInPlace(ctx context.Context, script string, o *options, files 
 // suffix makes when it holds a `*`, which one of them alone asks for no
 // backup at all. With --follow-symlinks, a symbolic link keeps pointing to
 // the file which is edited.
-func (p *Prog) editInPlace(ctx context.Context, cmds []*command, name string, o *options, quiet bool) (runResult, error) {
+func (p *Prog) editInPlace(ctx context.Context, of *outFiles, cmds []*command, name string, o *options, quiet bool) (runResult, error) {
 	if p.FS == nil {
 		return runResult{}, errors.New("no file system available")
 	}
@@ -300,7 +324,7 @@ func (p *Prog) editInPlace(ctx context.Context, cmds []*command, name string, o 
 	if err != nil {
 		return runResult{}, err
 	}
-	res, err := p.run(ctx, cmds, []string{name}, o, quiet, tmp)
+	res, err := p.runFiles(ctx, of, cmds, []string{name}, o, quiet, tmp)
 	tmp.Close()
 	if err != nil || res.openFailed {
 		p.FS.Remove(tmpPath) // the original stays as it was
@@ -982,12 +1006,19 @@ func (r *runner) openFileLine(name string) *rfile {
 	return &rfile{rd: bufio.NewReader(f)}
 }
 
-// openWriters creates the files written by the w and W commands and the w
-// flag of the s command, truncating any existing contents. The names of the
-// standard streams write to the streams of the runtime instead.
-func (r *runner) openWriters() error {
-	r.writers = map[string]io.Writer{}
-	for _, c := range r.cmds {
+// outFiles holds the files written by the w and W commands and the w flag of
+// the s command. They are created, truncating any existing contents, once for
+// the whole program, however many input files the script runs over.
+type outFiles struct {
+	writers map[string]io.Writer
+	closers []io.Closer
+}
+
+// openOutFiles creates the files the cmds write to. The names of the standard
+// streams write to the streams of the runtime instead.
+func (p *Prog) openOutFiles(ctx context.Context, cmds []*command) (*outFiles, error) {
+	of := &outFiles{writers: map[string]io.Writer{}}
+	for _, c := range cmds {
 		var names []string
 		if c.verb == 'w' || c.verb == 'W' {
 			names = append(names, c.file)
@@ -999,26 +1030,35 @@ func (r *runner) openWriters() error {
 			if name == "" {
 				continue
 			}
-			if _, ok := r.writers[name]; ok {
+			if _, ok := of.writers[name]; ok {
 				continue
 			}
 			switch name {
 			case devStdout:
-				r.writers[name] = r.p.Stdout
+				of.writers[name] = p.Stdout
 				continue
 			case devStderr:
-				r.writers[name] = r.p.Stderr
+				of.writers[name] = p.Stderr
 				continue
 			}
-			f, err := output.Create(r.p.Runtime, r.ctx, name)
+			f, err := output.Create(p.Runtime, ctx, name)
 			if err != nil {
-				return fmt.Errorf("can't create %s: %v", name, patherr.Unwrap(err))
+				// The ones already open are closed, so they don't leak.
+				of.close()
+				return nil, fmt.Errorf("can't create %s: %v", name, patherr.Unwrap(err))
 			}
-			r.writers[name] = f
-			r.closers = append(r.closers, f)
+			of.writers[name] = f
+			of.closers = append(of.closers, f)
 		}
 	}
-	return nil
+	return of, nil
+}
+
+func (of *outFiles) close() {
+	for _, c := range of.closers {
+		c.Close()
+	}
+	of.closers = nil
 }
 
 func (r *runner) closeFiles() {

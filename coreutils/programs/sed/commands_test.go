@@ -1425,6 +1425,23 @@ func TestRunSeparate(t *testing.T) {
 			WantErr:  "sed: can't read missing.txt: file does not exist\n",
 			WantExit: 2,
 		},
+		{
+			// A q ends the run for good, as GNU sed does, so the next file
+			// isn't read.
+			Name: "-s q stops before the next file",
+			FS:   stringsFS(map[string]string{"one": "1\n2\n", "two": "3\n4\n"}),
+			Args: []string{"-s", "1q", "one", "two"},
+			Want: "1\n",
+		},
+		{
+			Name: "-s w creates its file once for all the files",
+			FS:   stringsFS(map[string]string{"one": "1\n2\n", "two": "3\n4\n"}),
+			Args: []string{"-s", "w out", "one", "two"},
+			Want: "1\n2\n3\n4\n",
+			WantFiles: map[string]string{
+				"out": "1\n2\n3\n4\n",
+			},
+		},
 	}
 	runCases(t, tests)
 }
