@@ -192,10 +192,10 @@ func TestRunOptions(t *testing.T) {
 			Want: "12 14 utf8.txt\n",
 		},
 		{
-			Name: "options are not parsed after the first operand",
+			Name: "options after an operand are parsed",
 			FS:   testFS(),
 			Args: []string{"file.txt", "-l"},
-			Want: "2 4 20 file.txt\n1 1 2 -l\n3 5 22 total\n",
+			Want: "2 file.txt\n",
 		},
 		{
 			Name: "options apply to every file and the total",

@@ -89,7 +89,7 @@ var longOptions = map[string]rune{
 }
 
 // optSet describes the options of env.
-var optSet = getopt.Set{Valued: "uCS", Long: longOptions}
+var optSet = getopt.Set{Valued: "uCS", InOrder: true, Long: longOptions}
 
 // usage describes the options of env.
 const usage = `Usage: env [OPTION]... [NAME=VALUE]... [COMMAND [ARG]...]

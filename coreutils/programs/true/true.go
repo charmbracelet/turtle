@@ -28,7 +28,7 @@ Exit with a status code indicating success.
 
 // Run returns a zero exit status, after handling the common options.
 func (p *Prog) Run(_ context.Context, args ...string) error {
-	if done, err := stdopts.Check(p.Runtime, "true", usage, getopt.Set{}, args); done {
+	if done, err := stdopts.Check(p.Runtime, "true", usage, getopt.Set{InOrder: true}, args); done {
 		return err
 	}
 	return nil

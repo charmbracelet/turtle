@@ -1189,10 +1189,10 @@ func TestRunOptions(t *testing.T) {
 			wantOut: "-\n",
 		},
 		{
-			name:    "an operand keeps the options after it from parsing",
-			files:   fsx.MemoryFS{"a.txt": {}, "-l": {}},
-			args:    []string{"a.txt", "-l"},
-			wantOut: "-l\na.txt\n",
+			name:    "an option after an operand is parsed",
+			files:   fsx.MemoryFS{"a.txt": {}},
+			args:    []string{"a.txt", "-1"},
+			wantOut: "a.txt\n",
 		},
 		{
 			name:    "bundled options are parsed one by one",

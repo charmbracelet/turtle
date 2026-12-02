@@ -494,11 +494,11 @@ func TestRunOptions(t *testing.T) {
 			WantExit: 2,
 		},
 		{
-			Name:     "an operand after the file is an extra operand",
+			Name:     "an option after the file is parsed",
 			FS:       testFS(),
 			Args:     []string{"hello.txt", "-d"},
-			WantErr:  "base32: extra operand '-d'\nTry 'base32 --help' for more information.\n",
-			WantExit: 2,
+			WantErr:  "base32: invalid input\n",
+			WantExit: 1,
 		},
 		{
 			Name:     "the last wrap size wins",

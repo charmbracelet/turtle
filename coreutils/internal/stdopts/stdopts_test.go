@@ -53,9 +53,10 @@ func TestCheck(t *testing.T) {
 			handled: false,
 		},
 		{
-			name:    "operand stops the options",
-			args:    []string{"file", "--help"},
-			handled: false,
+			name:     "after an operand",
+			args:     []string{"file", "--help"},
+			handled:  true,
+			contains: usage,
 		},
 		{
 			name:    "dash dash ends the options",
@@ -100,6 +101,19 @@ func TestCheck(t *testing.T) {
 				t.Errorf("stdout = %q, want it to contain %q", got, test.contains)
 			}
 		})
+	}
+}
+
+func TestCheckInOrder(t *testing.T) {
+	inOrder := set
+	inOrder.InOrder = true
+	stdout := new(strings.Builder)
+	rt := &coreutils.Runtime{Stdout: stdout}
+	if done, err := Check(rt, "prog", usage, inOrder, []string{"file", "--help"}); done || err != nil {
+		t.Fatalf("Check() = %v, %v, want false, nil", done, err)
+	}
+	if got := stdout.String(); got != "" {
+		t.Errorf("stdout = %q, want none", got)
 	}
 }
 

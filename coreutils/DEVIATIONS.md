@@ -39,9 +39,7 @@
 * Count values take the multiplicative suffixes of GNU cmp in its exact
   case, so the `b`, `c`, `w`, `R` and `Q` multipliers other utilities
   accept are refused.
-* Options after the first operand are operands, as the shared option parser
-  stops there, and not permuted as GNU's does; the obsolescent `-c` alias
-  of `-b` is not implemented.
+* The obsolescent `-c` alias of `-b` is not implemented.
 * Comparing the standard input with itself is refused with status 2, as BSD
   cmp does, where GNU reports the two inputs as identical without reading
   them; POSIX leaves this case undefined.
@@ -252,8 +250,6 @@
   first ten bytes and printed exactly through the math of `math/big`. The
   byte order of `--endian` is that of a little-endian system, whatever the
   host is.
-* Options stop at the first operand, the way the shared option parser
-  works, where GNU od would also permute the arguments after it.
 * An empty attached value, as in `--width=` or `--strings=`, is read as the
   default instead of the error GNU gives, because the option parser reports
   it like the bare long form.

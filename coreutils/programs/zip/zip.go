@@ -95,7 +95,7 @@ var longOptions = map[string]rune{
 }
 
 // optSet describes the options of zip.
-var optSet = getopt.Set{Collect: "xi", Permute: true, Long: longOptions}
+var optSet = getopt.Set{Collect: "xi", Long: longOptions}
 
 // usage describes the options of zip.
 const usage = `Usage: zip [OPTION]... ARCHIVE FILE... [-x PATTERN]... [-i PATTERN]...

@@ -50,12 +50,10 @@ func TestRunInput(t *testing.T) {
 			Want:  "     1\tlorem\n",
 		},
 		{
-			Name:     "options stop at the first operand",
-			FS:       testFS(),
-			Args:     []string{"lorem.txt", "-b", "a"},
-			Want:     "     1\tlorem\n     2\tipsum\n     3\tdolor\n",
-			WantErr:  "nl: -b: file does not exist\nnl: a: file does not exist\n",
-			WantExit: 1,
+			Name: "an option after the file is parsed",
+			FS:   testFS(),
+			Args: []string{"lorem.txt", "-b", "a"},
+			Want: "     1\tlorem\n     2\tipsum\n     3\tdolor\n",
 		},
 		{
 			Name: "multiple files are numbered as one document",

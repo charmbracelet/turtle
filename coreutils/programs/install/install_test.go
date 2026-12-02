@@ -848,11 +848,11 @@ func TestRunIgnoredOption(t *testing.T) {
 
 func TestRunOptionsAfterOperands(t *testing.T) {
 	testutil.Once(t, New, testutil.Case{
-		Name:      "an option after an operand is an operand",
+		Name:      "an option after the operands is parsed",
 		FS:        fsx.MemoryFS{"a": {Data: []byte("x")}, "-v": {Data: []byte("y")}, "d": {Mode: fs.ModeDir | 0o755}},
 		Args:      []string{"a", "-v", "d"},
-		WantFiles: map[string]string{"d/a": "x", "d/-v": "y"},
-		Want:      "",
+		WantFiles: map[string]string{"d/a": "x"},
+		Want:      "'a' -> 'd/a'\n",
 	})
 }
 

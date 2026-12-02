@@ -651,10 +651,10 @@ func TestRunUsageErrors(t *testing.T) {
 			Want: "work/link.txt\n",
 		},
 		{
-			Name:     "options after the operands are operands themselves",
+			Name:     "options after -- are operands",
 			FS:       tree(),
 			Dir:      "work",
-			Args:     []string{"a.txt", "-z"},
+			Args:     []string{"--", "a.txt", "-z"},
 			Want:     "work/a.txt\nwork/-z\n",
 			WantExit: 0,
 		},
@@ -682,11 +682,11 @@ func TestCommonOptions(t *testing.T) {
 			t.Errorf("Run() stdout = %q, want the version line", out)
 		}
 	})
-	t.Run("--help after an operand is an operand", func(t *testing.T) {
+	t.Run("--help after -- is an operand", func(t *testing.T) {
 		testutil.Once(t, New, testutil.Case{
 			FS:       tree(),
 			Dir:      "work",
-			Args:     []string{"a.txt", "--help"},
+			Args:     []string{"--", "a.txt", "--help"},
 			Want:     "work/a.txt\nwork/--help\n",
 			WantExit: 0,
 		})

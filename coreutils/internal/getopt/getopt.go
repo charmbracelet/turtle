@@ -1,9 +1,9 @@
-// Package getopt implements the POSIX option syntax shared by the core
-// utilities: single-character options which may be grouped, option-arguments
-// attached or held by the next argument, "--" ending the options, and parsing
-// stopping at the first operand. Long options, a GNU extension, are accepted
-// only when listed in a Set. The options can also follow the operands, and a
-// collecting option can take every argument below it, when a Set asks for
+// Package getopt implements the option syntax shared by the core utilities:
+// single-character options which may be grouped, option-arguments attached or
+// held by the next argument, "--" ending the options, and options following
+// the operands, as GNU getopt does. A Set can ask for the POSIX syntax instead,
+// which stops at the first operand. Long options, a GNU extension, are accepted
+// only when listed in a Set. A collecting option can take every argument below
 // it, as zip and unzip do.
 package getopt
 
@@ -41,11 +41,12 @@ type Set struct {
 	// Optional or Attached.
 	Collect string
 
-	// Permute lets the options follow the operands, as GNU getopt does:
-	// Parse keeps treating the dashed arguments below an operand as
-	// options, keeping the operands in the order given. Without it, the
-	// POSIX syntax stops parsing at the first operand.
-	Permute bool
+	// InOrder stops the parsing at the first operand, as the POSIX syntax
+	// does. Otherwise, as GNU getopt does, Parse keeps treating the dashed
+	// arguments below an operand as options, keeping the operands in the
+	// order given. Utilities which run a command, or whose operands may
+	// start with a dash, set it.
+	InOrder bool
 
 	// Long maps the long options of a program to the characters they stand
 	// for. When nil, every argument starting with "--" is rejected.
@@ -84,7 +85,7 @@ func (s Set) Parse(args []string, visit Visit) ([]string, error) {
 		case arg == "-" || !strings.HasPrefix(arg, "-") || !parsing:
 			operands = append(operands, arg)
 			collecting = 0
-			if !s.Permute {
+			if s.InOrder {
 				parsing = false
 			}
 		case strings.HasPrefix(arg, "--"):

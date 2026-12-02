@@ -316,6 +316,7 @@ var longOptions = map[string]rune{
 var optSet = getopt.Set{
 	Valued:   "aEdILns",
 	Optional: string(optEof) + string(optReplace) + string(optMaxLines),
+	InOrder:  true,
 	Long:     longOptions,
 }
 

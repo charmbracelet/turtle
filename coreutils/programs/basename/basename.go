@@ -132,7 +132,7 @@ var longOptions = map[string]rune{
 }
 
 // optSet describes the options of basename.
-var optSet = getopt.Set{Valued: "s", Long: longOptions}
+var optSet = getopt.Set{Valued: "s", InOrder: true, Long: longOptions}
 
 // usage describes the options of basename.
 const usage = `Usage: basename NAME [SUFFIX]

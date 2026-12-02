@@ -146,10 +146,11 @@ Code style guidelines:
 * Option parsing belongs to `charm.land/turtle/coreutils/internal/getopt`, which
   implements the POSIX syntax and its diagnostics: grouped single-character
   options, option-arguments attached or in the next argument, `--` ending the
-  options, parsing stopping at the first operand, and long options accepted
-  only when a utility documents them. The set can also let its options follow
-  the operands and collect the arguments below an option, which `zip` and
-  `unzip` set with `Permute` and `Collect`. Utilities keep their own option
+  options, the options which follow the operands, as GNU does, and long options
+  accepted only when a utility documents them. A set can instead stop at the
+  first operand with `InOrder`, as the utilities which run a command or take
+  dashed operands do, and collect the arguments below an option, which `zip`
+  and `unzip` set with `Collect`. Utilities keep their own option
   table, defaults and conflict checks in their `parseFlags` function. (This
   doesn't apply to `echo`, which the POSIX specification forbids from
   supporting options at all.)

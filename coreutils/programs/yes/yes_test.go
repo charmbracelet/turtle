@@ -104,8 +104,8 @@ func TestRunRepeat(t *testing.T) {
 			want:   "--help\n",
 		},
 		{
-			name:   "options after the first operand are operands",
-			args:   []string{"foo", "--help"},
+			name:   "options after -- are operands",
+			args:   []string{"--", "foo", "--help"},
 			writes: 2,
 			want:   "foo --help\n",
 		},

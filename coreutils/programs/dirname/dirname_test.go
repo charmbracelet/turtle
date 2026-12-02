@@ -157,9 +157,10 @@ func TestRun(t *testing.T) {
 				Want: "a\n.\n/d\n",
 			},
 			{
-				Name: "a name after the first may start with a dash",
-				Args: []string{"a/b", "-x"},
-				Want: "a\n.\n",
+				Name:     "an option after a name is invalid",
+				Args:     []string{"a/b", "-x"},
+				WantErr:  "dirname: invalid option -- 'x'\nTry 'dirname --help' for more information.\n",
+				WantExit: 2,
 			},
 			{
 				Name: "an empty name among others",

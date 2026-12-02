@@ -362,12 +362,10 @@ func TestRunFiles(t *testing.T) {
 			Want: "b\ny\n",
 		},
 		{
-			Name:     "options are not parsed after the first operand",
-			FS:       testFS(),
-			Args:     []string{"-b", "1", "a.txt", "-n"},
-			Want:     "a\nx\n",
-			WantErr:  "cut: -n: file does not exist\n",
-			WantExit: 1,
+			Name: "an option after the file is parsed",
+			FS:   testFS(),
+			Args: []string{"-b", "1", "a.txt", "-n"},
+			Want: "a\nx\n",
 		},
 		{
 			Name:     "a missing file doesn't stop the other files",

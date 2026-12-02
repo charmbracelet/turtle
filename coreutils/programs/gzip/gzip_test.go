@@ -253,6 +253,15 @@ func TestGzipOptions(t *testing.T) {
 		wantData(t, fsys, map[string]string{"a.txt": "alpha\n"})
 	})
 
+	t.Run("an option after the operand keeps the input file", func(t *testing.T) {
+		_, fsys := run(t, New, testFS(), nil, nil, "a.txt", "-k")
+
+		wantData(t, fsys, map[string]string{"a.txt": "alpha\n"})
+		if _, ok := fsys["a.txt.gz"]; !ok {
+			t.Error("a.txt.gz: missing file")
+		}
+	})
+
 	t.Run("-k keeps the input file", func(t *testing.T) {
 		_, fsys := run(t, New, testFS(), nil, nil, "-k", "a.txt")
 

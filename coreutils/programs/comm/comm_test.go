@@ -118,10 +118,10 @@ func TestRunDefaults(t *testing.T) {
 			Want: "apple\n\t\tbanana\n\t\tcherry\ndate\n\telderberry\n",
 		},
 		{
-			Name: "options are not parsed after the first operand",
+			Name: "an option after the operands is parsed",
 			FS:   testFS(),
-			Args: []string{"left.txt", "-1"},
-			Want: "apple\nbanana\ncherry\ndate\n\tx\n",
+			Args: []string{"left.txt", "right.txt", "-1"},
+			Want: "\tbanana\n\tcherry\nelderberry\n",
 		},
 		{
 			Name: "operands resolve against the working directory",

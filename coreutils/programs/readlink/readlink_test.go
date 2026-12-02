@@ -378,10 +378,10 @@ func TestRunUsageErrors(t *testing.T) {
 			WantExit: 1,
 		},
 		{
-			Name: "the options end at the first operand",
+			Name: "the options end at the double dash",
 			FS:   tree(),
 			Dir:  "work",
-			Args: []string{"link", "-n"},
+			Args: []string{"--", "link", "-n"},
 			// "-n" is an operand, and it names no link; it fails quietly.
 			Want:     "a.txt\n",
 			WantExit: 1,

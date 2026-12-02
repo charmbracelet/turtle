@@ -121,7 +121,7 @@ var longOptions = map[string]rune{
 }
 
 // optSet describes the options of printenv.
-var optSet = getopt.Set{Long: longOptions}
+var optSet = getopt.Set{InOrder: true, Long: longOptions}
 
 // usage describes the options of printenv.
 const usage = `Usage: printenv [OPTION]... [VARIABLE]...

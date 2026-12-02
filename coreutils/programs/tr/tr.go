@@ -163,7 +163,7 @@ var longOptions = map[string]rune{
 }
 
 // optSet describes the options of tr.
-var optSet = getopt.Set{Long: longOptions}
+var optSet = getopt.Set{InOrder: true, Long: longOptions}
 
 // usage describes the options of tr.
 const usage = `Usage: tr [OPTION]... string1 [string2]

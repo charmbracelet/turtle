@@ -135,11 +135,11 @@ func TestRunFiles(t *testing.T) {
 			Want: "1\n3\n",
 		},
 		{
-			Name:     "options are not parsed after the first operand",
+			Name:     "an option after the file is invalid",
 			FS:       testFS(),
 			Args:     []string{"sorted1.txt", "-x"},
 			Want:     "",
-			WantErr:  "sort: -x: file does not exist\n",
+			WantErr:  "sort: invalid option -- 'x'\nTry 'sort --help' for more information.\n",
 			WantExit: 2,
 		},
 	}

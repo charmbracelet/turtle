@@ -210,6 +210,13 @@ func TestRunInvoke(t *testing.T) {
 			wantEnv:  environ,
 		},
 		{
+			name:     "the options after the utility are its arguments",
+			args:     []string{"utility", "-x", "one"},
+			wantName: "utility",
+			wantArgs: []string{"-x", "one"},
+			wantEnv:  environ,
+		},
+		{
 			name:     "the arguments are passed to the utility",
 			args:     []string{"utility", "one", "two"},
 			wantName: "utility",
