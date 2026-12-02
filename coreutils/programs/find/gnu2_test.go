@@ -463,6 +463,63 @@ func TestRunExecdirAggregating(t *testing.T) {
 	}
 }
 
+func TestRunExecdirStartingPoint(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		wantDir  string
+		wantArgs []string
+	}{
+		{
+			name:     "the working directory itself",
+			args:     []string{".", "-maxdepth", "0", "-execdir", "x", "{}", ";"},
+			wantDir:  "base",
+			wantArgs: []string{"x", "./."},
+		},
+		{
+			name:     "the parent of the working directory",
+			args:     []string{"..", "-maxdepth", "0", "-execdir", "x", "{}", ";"},
+			wantDir:  "base",
+			wantArgs: []string{"x", "./.."},
+		},
+		{
+			name:     "a directory with a trailing slash",
+			args:     []string{"d/", "-maxdepth", "0", "-execdir", "x", "{}", ";"},
+			wantDir:  "base",
+			wantArgs: []string{"x", "./d/"},
+		},
+		{
+			name:     "a directory's own dot, aggregated",
+			args:     []string{"d/.", "-maxdepth", "0", "-execdir", "x", "{}", "+"},
+			wantDir:  "base/d",
+			wantArgs: []string{"x", "./."},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var dir string
+			var args []string
+			runtime := &coreutils.Runtime{
+				Stdout:     io.Discard,
+				Stderr:     io.Discard,
+				FS:         fsx.MemoryFS{"base/d/a": {}},
+				WorkingDir: "base",
+				Clock:      func() time.Time { return testNow },
+				Exec: func(_ context.Context, opts coreutils.ExecOpts) (int, error) {
+					dir, args = opts.Dir, append([]string{opts.Name}, opts.Args...)
+					return 0, nil
+				},
+			}
+			if err := New(runtime).Run(t.Context(), test.args...); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if dir != test.wantDir || strings.Join(args, " ") != strings.Join(test.wantArgs, " ") {
+				t.Errorf("Run() ran %q in %q, want %q in %q", args, dir, test.wantArgs, test.wantDir)
+			}
+		})
+	}
+}
+
 func TestRunOkdir(t *testing.T) {
 	var args []string
 	runtime := &coreutils.Runtime{

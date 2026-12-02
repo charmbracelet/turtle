@@ -587,8 +587,9 @@ type execExpr struct {
 }
 
 func (e *execExpr) eval(s *state, f file) bool {
+	arg, dir := e.target(s, f)
 	if e.plus {
-		e.set = append(e.set, execItem{name: f.name, fsName: f.fsName})
+		e.set = append(e.set, execItem{arg: arg, dir: dir})
 		if e.setSize() > execSetLimit {
 			s.flushExec(e)
 		}
@@ -596,37 +597,38 @@ func (e *execExpr) eval(s *state, f file) bool {
 	}
 	args := make([]string, len(e.args))
 	for i, a := range e.args {
-		args[i] = strings.ReplaceAll(a, "{}", e.replace(f))
+		args[i] = strings.ReplaceAll(a, "{}", arg)
 	}
 	if e.ok && !s.confirm(args) {
 		return false
 	}
-	return s.runExec(e.dirExec(f), args) == 0
+	return s.runExec(dir, args) == 0
 }
 
-// replace returns what {} stands for: the pathname, or the base name of
-// the file in its directory with -execdir.
-func (e *execExpr) replace(f file) string {
+// target returns what {} stands for: the pathname, or with -execdir the
+// name of the file in the directory it runs in, and that directory. The
+// directory is the one the pathname as written lies in, so the starting
+// point "." runs in the working directory itself, as GNU find does.
+func (e *execExpr) target(s *state, f file) (arg, dir string) {
 	if !e.dir {
-		return f.name
+		return f.name, ""
 	}
-	return "./" + basename(f.name)
-}
-
-// dirExec returns the directory a utility runs in: the one of the file with
-// -execdir, and the working directory otherwise.
-func (e *execExpr) dirExec(f file) string {
-	if !e.dir {
-		return ""
+	trimmed := strings.TrimRight(f.name, "/")
+	if trimmed == "" {
+		return "/", "/"
 	}
-	return path.Dir(f.fsName)
+	arg = "./" + path.Base(trimmed)
+	if len(trimmed) < len(f.name) {
+		arg += "/"
+	}
+	return arg, s.p.FsPath(path.Dir(trimmed))
 }
 
 // setSize returns the size of the set of pathnames aggregated so far.
 func (e *execExpr) setSize() int {
 	n := 0
 	for _, item := range e.set {
-		n += len(item.name) + 1
+		n += len(item.arg) + 1
 	}
 	return n
 }
