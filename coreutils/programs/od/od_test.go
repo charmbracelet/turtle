@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/fsx"
@@ -708,6 +709,29 @@ func TestRunCancellation(t *testing.T) {
 	prog := New(&coreutils.Runtime{Stdin: bytes.NewReader([]byte{1}), Stdout: io.Discard, Stderr: io.Discard})
 	if err := prog.Run(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run() error = %v, want context.Canceled", err)
+	}
+}
+
+// endlessA is an input that never ends, like /dev/urandom.
+type endlessA struct{}
+
+func (endlessA) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'a'
+	}
+	return len(p), nil
+}
+
+func TestRunEndlessInputStopsAtCount(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stdout := new(bytes.Buffer)
+	prog := New(&coreutils.Runtime{Stdin: endlessA{}, Stdout: stdout, Stderr: io.Discard})
+	if err := prog.Run(ctx, "-An", "-N4", "-c"); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if got, want := stdout.String(), "   a   a   a   a\n"; got != want {
+		t.Errorf("Run() stdout = %q, want %q", got, want)
 	}
 }
 
