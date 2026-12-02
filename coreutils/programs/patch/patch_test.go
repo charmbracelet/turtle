@@ -587,6 +587,53 @@ func TestRunCreateDelete(t *testing.T) {
 		})
 		checkMissing(t, fsys, "f")
 	})
+
+	t.Run("a new file which exists already", func(t *testing.T) {
+		creation := "--- /dev/null\n+++ new.txt\n@@ -0,0 +1 @@\n+hello\n"
+		testutil.Run(t, New, []testutil.Case{
+			{
+				Name:      "skipped",
+				Stdin:     strings.NewReader(creation),
+				FS:        fsx.MemoryFS{"new.txt": {Data: []byte("hello\n")}},
+				WantErr:   "The next patch would create the file new.txt,\nwhich already exists!  Assume -R? Skipping patch.\n",
+				WantExit:  1,
+				WantFiles: map[string]string{"new.txt": "hello\n"},
+			},
+			{
+				Name:      "skipped with -N",
+				Stdin:     strings.NewReader(creation),
+				FS:        fsx.MemoryFS{"new.txt": {Data: []byte("hello\n")}},
+				Args:      []string{"-N"},
+				WantErr:   "The next patch would create the file new.txt,\nwhich already exists!  Skipping patch.\n",
+				WantExit:  1,
+				WantFiles: map[string]string{"new.txt": "hello\n"},
+			},
+			{
+				Name:    "taken away as the prompt accepts",
+				Stdin:   strings.NewReader("y\n"),
+				FS:      fsx.MemoryFS{"new.txt": {Data: []byte("hello\n")}, "p.patch": {Data: []byte(creation)}},
+				Args:    []string{"-i", "p.patch"},
+				WantErr: "The next patch would create the file new.txt,\nwhich already exists!  Assume -R? patching file new.txt\n",
+				Absent:  []string{"new.txt"},
+			},
+			{
+				Name:      "skipped when reversed with -R",
+				Stdin:     strings.NewReader("--- new.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-hello\n"),
+				FS:        fsx.MemoryFS{"new.txt": {Data: []byte("hello\n")}},
+				Args:      []string{"-R"},
+				WantErr:   "The next patch, when reversed, would create the file new.txt,\nwhich already exists!  Ignore -R? Skipping patch.\n",
+				WantExit:  1,
+				WantFiles: map[string]string{"new.txt": "hello\n"},
+			},
+			{
+				Name:      "filled when empty",
+				Stdin:     strings.NewReader(creation),
+				FS:        fsx.MemoryFS{"new.txt": {}},
+				WantErr:   "patching file new.txt\n",
+				WantFiles: map[string]string{"new.txt": "hello\n"},
+			},
+		})
+	})
 }
 
 func TestRunBackupOutput(t *testing.T) {
