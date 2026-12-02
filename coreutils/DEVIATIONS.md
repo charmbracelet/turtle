@@ -320,6 +320,10 @@
   and `c`, the exit status argument of `q` and `Q`, the width argument of
   `l`, and the range GNU lets `a`, `i`, `r` and `=` take), while keeping
   the GNU conveniences it has always accepted, like `-i` and `-E`.
+* Expands the GNU character escapes (`\a`, `\f`, `\n`, `\r`, `\t`, `\v`,
+  `\cX`, `\dNNN`, `\oNNN` and `\xHH`) in the texts of `a`, `i` and `c`,
+  in the replacement of `s` and in `y`, as GNU sed does. With `--posix`
+  only `\n` stays an escape, the others being GNU extensions.
 * `-u` is accepted and does nothing, since the runtime writes each record
   as soon as it is produced.
 * `--follow-symlinks` only works when the runtime file system reports
