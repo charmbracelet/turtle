@@ -177,6 +177,18 @@ func TestRunSubstitute(t *testing.T) {
 			Want:  "aABCb\n",
 		},
 		{
+			Name:  "with --posix only a backslash-n is an escape",
+			Stdin: strings.NewReader("a,b\n"),
+			Args:  []string{"--posix", `s/,/\t/`},
+			Want:  "atb\n",
+		},
+		{
+			Name:  "with --posix a backslash-n is still a newline",
+			Stdin: strings.NewReader("a,b\n"),
+			Args:  []string{"--posix", `s/,/\n/`},
+			Want:  "a\nb\n",
+		},
+		{
 			Name:  "any character delimits the command",
 			Stdin: strings.NewReader("a.b\n"),
 			Args:  []string{"s,[.],X,"},

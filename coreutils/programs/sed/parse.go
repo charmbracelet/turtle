@@ -612,7 +612,7 @@ func (p *parser) textArg() (string, error) {
 						p.i += 2
 						b.WriteByte('\\')
 					default:
-						if e, n := escapeAt(p.s[p.i+1:]); n > 0 {
+						if e, n := p.escapeAt(p.s[p.i+1:]); n > 0 {
 							b.WriteByte(e)
 							p.i += 1 + n
 						} else {
@@ -767,7 +767,7 @@ func (p *parser) scanTranslit(delim byte) ([]rune, error) {
 			if p.i >= len(p.s) {
 				return nil, errors.New("unterminated string in y command")
 			}
-			if e, n := escapeAt(p.s[p.i:]); n > 0 {
+			if e, n := p.escapeAt(p.s[p.i:]); n > 0 {
 				runes = append(runes, rune(e))
 				p.i += n
 				break
@@ -890,7 +890,7 @@ func (p *parser) compileRepl(raw string) ([]replItem, error) {
 				flush()
 				items = append(items, replItem{caseOp: d})
 			default:
-				if e, n := escapeAt(raw[i:]); n > 0 {
+				if e, n := p.escapeAt(raw[i:]); n > 0 {
 					lit.WriteByte(e)
 					i += n - 1
 				} else {
@@ -908,10 +908,24 @@ func (p *parser) compileRepl(raw string) ([]replItem, error) {
 	return items, nil
 }
 
-// escapeAt decodes the GNU character escape whose letter starts s, the text
+// escapeAt decodes the character escape whose letter starts s, the text
 // after a backslash. It returns the byte the escape stands for and the number
-// of bytes of s it spans, or 0 when s does not start with one.
-func escapeAt(s string) (byte, int) {
+// of bytes of s it spans, or 0 when s does not start with one. The escapes
+// beyond \n are GNU extensions, so --posix leaves them out.
+func (p *parser) escapeAt(s string) (byte, int) {
+	if p.posix {
+		if s != "" && s[0] == 'n' {
+			return '\n', 1
+		}
+		return 0, 0
+	}
+	return gnuEscapeAt(s)
+}
+
+// gnuEscapeAt decodes the GNU character escape whose letter starts s, the
+// text after a backslash. It returns the byte the escape stands for and the
+// number of bytes of s it spans, or 0 when s does not start with one.
+func gnuEscapeAt(s string) (byte, int) {
 	if s == "" {
 		return 0, 0
 	}
