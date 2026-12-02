@@ -1586,6 +1586,32 @@ func TestRunSymlinksSystemFS(t *testing.T) {
 	}
 }
 
+func TestRunDirIntoItselfThroughSymlinkSystemFS(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("d", filepath.Join(dir, "l")); err != nil {
+		t.Skipf("symbolic links aren't supported here: %v", err)
+	}
+	var stderr bytes.Buffer
+	rt := &coreutils.Runtime{
+		Stdout:     io.Discard,
+		Stderr:     &stderr,
+		FS:         fsx.SystemFS(dir),
+		WorkingDir: dir,
+	}
+	if err := New(rt).Run(t.Context(), "-r", "d", "l/"); err == nil {
+		t.Fatal("Run() error = nil, want an error")
+	}
+	if want := "cp: cannot copy a directory, 'd', into itself, 'l/d'\n"; stderr.String() != want {
+		t.Errorf("Run() stderr = %q, want %q", stderr.String(), want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "d", "d")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Stat(d/d) error = %v, want it to stay missing", err)
+	}
+}
+
 func TestRunPreserveList(t *testing.T) {
 	tests := []testCase{
 		{

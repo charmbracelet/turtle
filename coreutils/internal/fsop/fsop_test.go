@@ -2,11 +2,15 @@ package fsop
 
 import (
 	"bytes"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"charm.land/turtle/coreutils"
+	"charm.land/turtle/fsx"
 )
 
 func TestSplitOperands(t *testing.T) {
@@ -91,6 +95,48 @@ func TestSplitOperands(t *testing.T) {
 			}
 			if target != test.wantTarget {
 				t.Errorf("SplitOperands() target = %q, want %q", target, test.wantTarget)
+			}
+		})
+	}
+}
+
+func TestResolveSymlinks(t *testing.T) {
+	// The temporary directory can itself be reached through a symbolic
+	// link, as on macOS, which the results don't keep.
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.ToSlash(real)
+	if err := os.Mkdir(filepath.Join(dir, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("d", filepath.Join(dir, "l")); err != nil {
+		t.Skipf("symbolic links aren't supported here: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "d"), filepath.Join(dir, "al")); err != nil {
+		t.Fatal(err)
+	}
+	mem := fsx.MemoryFS{
+		"d/x": {Data: []byte("x")},
+		"l":   {Mode: fs.ModeSymlink, Data: []byte("d")},
+	}
+
+	tests := []struct {
+		name string
+		fsys fsx.FS
+		path string
+		want string
+	}{
+		{name: "relative link", fsys: fsx.SystemFS(""), path: dir + "/l/x", want: dir + "/d/x"},
+		{name: "absolute link", fsys: fsx.SystemFS(""), path: dir + "/al/x", want: dir + "/d/x"},
+		{name: "plain absolute path", fsys: fsx.SystemFS(""), path: dir + "/d/../d/x", want: dir + "/d/x"},
+		{name: "relative link in memory", fsys: mem, path: "l/x", want: "d/x"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := ResolveSymlinks(test.fsys, test.path); got != test.want {
+				t.Errorf("ResolveSymlinks(%q) = %q, want %q", test.path, got, test.want)
 			}
 		})
 	}

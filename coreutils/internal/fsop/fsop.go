@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -58,11 +59,14 @@ func SplitOperands(operands []string, targetDir string, targetDirSet, noTarget b
 }
 
 // ResolveSymlinks resolves every component of name, following the symbolic
-// links found on the way, and returns the canonical path it names. Broken
-// links and loops give up and keep the remaining components as they are.
+// links found on the way, and returns the canonical path it names. Absolute
+// names and absolute link targets restart from the root, which the result
+// keeps. Broken links and loops give up and keep the remaining components as
+// they are.
 func ResolveSymlinks(fsys fsx.FS, name string) string {
+	root, rest := splitRoot(name)
 	var resolved []string
-	for comp := range strings.SplitSeq(path.Clean(name), "/") {
+	for comp := range strings.SplitSeq(path.Clean(rest), "/") {
 		switch comp {
 		case "", ".":
 			continue
@@ -74,7 +78,7 @@ func ResolveSymlinks(fsys fsx.FS, name string) string {
 		}
 		resolved = append(resolved, comp)
 		for range 40 {
-			link := path.Join(resolved...)
+			link := root + path.Join(resolved...)
 			fi, err := fsys.Lstat(link)
 			if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
 				break
@@ -84,6 +88,10 @@ func ResolveSymlinks(fsys fsx.FS, name string) string {
 				break
 			}
 			resolved = resolved[:len(resolved)-1]
+			target = filepath.ToSlash(target)
+			if targetRoot, targetRest := splitRoot(target); targetRoot != "" {
+				root, resolved, target = targetRoot, nil, targetRest
+			}
 			for tc := range strings.SplitSeq(path.Clean(target), "/") {
 				switch tc {
 				case "", ".":
@@ -97,10 +105,21 @@ func ResolveSymlinks(fsys fsx.FS, name string) string {
 			}
 		}
 	}
-	if len(resolved) == 0 {
-		return "."
+	if p := root + path.Join(resolved...); p != "" {
+		return p
 	}
-	return path.Join(resolved...)
+	return "."
+}
+
+// splitRoot splits a slash-separated name into its root, which is "/" or a
+// volume such as "C:/" and empty for a relative name, and the rest of it.
+func splitRoot(name string) (root, rest string) {
+	vol := filepath.VolumeName(filepath.FromSlash(name))
+	rest = name[len(vol):]
+	if vol == "" && !strings.HasPrefix(rest, "/") {
+		return "", rest
+	}
+	return filepath.ToSlash(vol) + "/", strings.TrimLeft(rest, "/")
 }
 
 // Atime returns the access time of fi, falling back to its modification time.
