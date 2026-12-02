@@ -84,6 +84,32 @@ func TestSystemFSAbsolutePath(t *testing.T) {
 	}
 }
 
+func TestSystemFSStat(t *testing.T) {
+	dir := t.TempDir()
+	fsys := SystemFS(dir)
+
+	if _, err := fs.Stat(fsys, "missing.txt"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Stat() of a missing file error = %v, want fs.ErrNotExist", err)
+	}
+
+	f, err := fsys.OpenFile("file.txt", os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("OpenFile() error = %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	// Stat must describe a file that can't be opened for reading, like one
+	// without permissions, instead of failing like Open does.
+	if err := fsys.Chmod("file.txt", 0o000); err != nil {
+		t.Fatalf("Chmod() error = %v", err)
+	}
+	if _, err := fs.Stat(fsys, "file.txt"); err != nil {
+		t.Errorf("Stat() of a file without permissions error = %v", err)
+	}
+}
+
 func TestSystemFSChtimes(t *testing.T) {
 	dir := t.TempDir()
 	fsys := SystemFS(dir)

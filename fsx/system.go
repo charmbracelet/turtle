@@ -76,6 +76,12 @@ func (f *systemFS) ReadLink(name string) (string, error) {
 	return os.Readlink(f.resolve(name))
 }
 
+// Stat implements fs.StatFS. Unlike Open, it doesn't open the file, so it
+// doesn't block on a FIFO or fail on a file without read permission.
+func (f *systemFS) Stat(name string) (fs.FileInfo, error) {
+	return os.Stat(f.resolve(name))
+}
+
 // Lstat implements fs.ReadLinkFS. It doesn't follow a final symbolic link,
 // unlike Stat.
 func (f *systemFS) Lstat(name string) (fs.FileInfo, error) {
@@ -98,7 +104,8 @@ func (f *systemFS) resolve(name string) string {
 }
 
 var (
-	_ FS       = (*systemFS)(nil)
-	_ SyncFS   = (*systemFS)(nil)
-	_ SeekFile = (*os.File)(nil)
+	_ FS        = (*systemFS)(nil)
+	_ SyncFS    = (*systemFS)(nil)
+	_ fs.StatFS = (*systemFS)(nil)
+	_ SeekFile  = (*os.File)(nil)
 )
