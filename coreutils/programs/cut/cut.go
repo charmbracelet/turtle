@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -331,7 +332,9 @@ func parseSpan(elem string) (span, error) {
 	}
 }
 
-// parsePosition parses a positive decimal position.
+// parsePosition parses a positive decimal position. Positions are capped
+// just below math.MaxInt, so that the position after a span's high end
+// cannot overflow; no line is long enough to tell the capped value apart.
 func parsePosition(s string) (int, error) {
 	if !numparse.AllDigits(s) {
 		return 0, fmt.Errorf("invalid position: '%s'", s)
@@ -340,7 +343,7 @@ func parsePosition(s string) (int, error) {
 	if err != nil || n < 1 {
 		return 0, fmt.Errorf("invalid position: '%s'", s)
 	}
-	return n, nil
+	return min(n, math.MaxInt-1), nil
 }
 
 // cutBytes returns the selected bytes of the line, separated by the output
