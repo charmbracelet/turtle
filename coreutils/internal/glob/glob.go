@@ -20,7 +20,7 @@ func Compile(pattern string, ignoreCase bool) (*regexp.Regexp, error) {
 	if ignoreCase {
 		out.WriteString("(?i)")
 	}
-	out.WriteString(`\A(?:`)
+	out.WriteString(`(?s)\A(?:`)
 	for i := 0; i < len(pattern); {
 		switch c := pattern[i]; c {
 		case '*':
@@ -30,18 +30,22 @@ func Compile(pattern string, ignoreCase bool) (*regexp.Regexp, error) {
 			out.WriteByte('.')
 			i++
 		case '[':
-			end := bracket.End(pattern, i)
+			expr := pattern[i:]
+			if strings.HasPrefix(expr, "[!") {
+				expr = "[^" + expr[2:]
+			}
+			end := bracket.End(expr, 0)
 			if end < 0 {
 				out.WriteString(`\[`)
 				i++
 				continue
 			}
-			t, err := bracket.Translate(pattern[i : end+1])
+			t, err := bracket.Translate(expr[:end+1])
 			if err != nil {
 				return nil, fmt.Errorf("invalid pattern '%s'", pattern)
 			}
 			out.WriteString(t)
-			i = end + 1
+			i += end + 1
 		case '\\':
 			if i+1 < len(pattern) {
 				out.WriteString(regexp.QuoteMeta(pattern[i+1 : i+2]))

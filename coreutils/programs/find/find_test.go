@@ -144,6 +144,12 @@ func TestRunName(t *testing.T) {
 			want:  "dir/a\n",
 		},
 		{
+			name:  "negated bracket expression",
+			args:  []string{".", "-name", "[!a]*"},
+			files: fsx.MemoryFS{"a": {}, "b": {}},
+			want:  ".\n./b\n",
+		},
+		{
 			name:  "dot is not special",
 			args:  []string{"dir", "-name", ".*"},
 			files: fsx.MemoryFS{"dir/.hidden": {}, "dir/a": {}},
