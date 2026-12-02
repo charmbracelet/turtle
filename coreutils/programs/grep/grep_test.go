@@ -45,6 +45,12 @@ func TestRun(t *testing.T) {
 			want:  "abab\n",
 		},
 		{
+			name:  "bre interval followed by literal",
+			args:  []string{`a\{2\}b`},
+			stdin: bytes.NewBufferString("aa\naab\n"),
+			want:  "aab\n",
+		},
+		{
 			name:  "null pattern matches every line",
 			args:  []string{"-e", "\n"},
 			stdin: bytes.NewBufferString("foo\nbar\n"),

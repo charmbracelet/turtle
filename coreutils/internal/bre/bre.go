@@ -140,6 +140,7 @@ func translate(pattern string) (string, error) {
 				i = end
 				atom = false
 				anchor = false
+				continue
 			case d >= '1' && d <= '9':
 				return "", fmt.Errorf("backreferences are not supported")
 			case d == '{':

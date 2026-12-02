@@ -359,6 +359,12 @@ func TestRunEscapedDelimiters(t *testing.T) {
 			Want:  "X\n",
 		},
 		{
+			Name:  "pattern characters after a BRE interval are matched",
+			Stdin: strings.NewReader("123-x\n"),
+			Args:  []string{`s/[0-9]\{3\}-x/Y/`},
+			Want:  "Y\n",
+		},
+		{
 			// A backslash before a delimiter that isn't a special BRE
 			// character must stand for the delimiter itself, so the pattern
 			// is "a(b" and has no opened group.
