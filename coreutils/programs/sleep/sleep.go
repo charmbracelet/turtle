@@ -55,7 +55,8 @@ func parseArgs(args []string) (time.Duration, error) {
 	return parseOperands(operands)
 }
 
-// parseOperands sums the duration operands into a single duration.
+// parseOperands sums the duration operands into a single duration, which
+// saturates at the longest one a duration can hold.
 func parseOperands(operands []string) (time.Duration, error) {
 	var total time.Duration
 	for _, operand := range operands {
@@ -63,8 +64,9 @@ func parseOperands(operands []string) (time.Duration, error) {
 		if err != nil {
 			return 0, err
 		}
-		if d > 0 && total > math.MaxInt64-d {
-			return 0, fmt.Errorf("invalid number: '%s'", operand)
+		if total > math.MaxInt64-d {
+			total = math.MaxInt64
+			continue
 		}
 		total += d
 	}
@@ -72,11 +74,16 @@ func parseOperands(operands []string) (time.Duration, error) {
 }
 
 // parseOperand converts a duration operand, a non-negative fractional number
-// with an optional s, m, h or d unit suffix, into a duration.
+// with an optional s, m, h or d unit suffix, into a duration. "inf" and
+// values too large to hold are the longest duration, which in practice
+// never elapses.
 func parseOperand(operand string) (time.Duration, error) {
-	d, _, err := durationparse.Parse(operand, false)
+	d, infinite, err := durationparse.Parse(operand, true)
 	if err != nil {
 		return 0, fmt.Errorf("invalid number: '%s'", operand)
+	}
+	if infinite {
+		return math.MaxInt64, nil
 	}
 	return d, nil
 }
