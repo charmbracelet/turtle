@@ -519,6 +519,58 @@ func TestRunBackup(t *testing.T) {
 	testutil.Run(t, New, tests)
 }
 
+// failOpenSrcFS wraps a file system, failing to open a given file for reading,
+// as an unreadable file would.
+type failOpenSrcFS struct {
+	fsx.FS
+	path string
+}
+
+// Open implements fs.FS.
+func (f failOpenSrcFS) Open(name string) (fs.File, error) {
+	if name == f.path {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	return f.FS.Open(name)
+}
+
+// Stat implements fs.StatFS, describing the file without opening it.
+func (f failOpenSrcFS) Stat(name string) (fs.FileInfo, error) {
+	return fs.Stat(f.FS, name)
+}
+
+// ReadDir implements fs.ReadDirFS, so existing backups can still be found.
+func (f failOpenSrcFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return fs.ReadDir(f.FS, name)
+}
+
+func TestRunUnreadableSource(t *testing.T) {
+	files := func() fsx.FS {
+		return failOpenSrcFS{FS: fsx.MemoryFS{"a": {Data: []byte("new")}, "b": {Data: []byte("OLD")}}, path: "a"}
+	}
+	tests := []testutil.Case{
+		{
+			Name:      "the destination is kept",
+			FS:        files(),
+			Args:      []string{"a", "b"},
+			WantFiles: map[string]string{"b": "OLD"},
+			WantErr:   "install: cannot open 'a': permission denied\n",
+			WantExit:  1,
+		},
+		{
+			Name:      "the destination is not backed up",
+			FS:        files(),
+			Args:      []string{"-b", "a", "b"},
+			WantFiles: map[string]string{"b": "OLD"},
+			Absent:    []string{"b~"},
+			WantErr:   "install: cannot open 'a': permission denied\n",
+			WantExit:  1,
+		},
+	}
+
+	testutil.Run(t, New, tests)
+}
+
 func TestRunCompare(t *testing.T) {
 	tests := []testutil.Case{
 		{

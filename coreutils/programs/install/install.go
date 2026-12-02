@@ -256,6 +256,12 @@ func (p *Prog) installFile(ctx context.Context, e fsop.Pair, set settings) error
 		}
 	}
 
+	in, err := p.FS.Open(e.Src)
+	if err != nil {
+		return fmt.Errorf("cannot open '%s': %v", e.SrcName, patherr.Unwrap(err))
+	}
+	defer in.Close()
+
 	var backupName string
 	switch {
 	case !destExists:
@@ -286,21 +292,13 @@ func (p *Prog) installFile(ctx context.Context, e fsop.Pair, set settings) error
 	if err != nil {
 		return fmt.Errorf("cannot create '%s': %v", e.DstName, patherr.Unwrap(err))
 	}
-	in, err := p.FS.Open(e.Src)
-	if err != nil {
-		out.Close()
-		return fmt.Errorf("cannot open '%s': %v", e.SrcName, patherr.Unwrap(err))
-	}
 	_, copyErr := io.Copy(out, ctxio.NewReader(ctx, in))
-	inErr := in.Close()
 	outErr := out.Close()
 	switch {
 	case copyErr != nil:
 		return fmt.Errorf("cannot copy '%s' to '%s': %v", e.SrcName, e.DstName, patherr.Unwrap(copyErr))
 	case outErr != nil:
 		return fmt.Errorf("cannot close '%s': %v", e.DstName, patherr.Unwrap(outErr))
-	case inErr != nil:
-		return fmt.Errorf("cannot close '%s': %v", e.SrcName, patherr.Unwrap(inErr))
 	}
 	if err := p.setAttrs(e, fi, set); err != nil {
 		return err
