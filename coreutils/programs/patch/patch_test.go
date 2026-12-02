@@ -282,6 +282,26 @@ func TestRunRejects(t *testing.T) {
 		})
 		checkFile(t, fsys, "junk.rej", "@@ -1,3 +1,3 @@\n 1\n-2\n+X\n 3\n")
 	})
+
+	t.Run("rejects of several files append to the -r file", func(t *testing.T) {
+		patch := unifiedPatch("a/f", "b/f", "1\n2\n3\n", "1\nX\n3\n") +
+			"diff -u a/g b/g\n" +
+			unifiedPatch("a/g", "b/g", "q\nw\n", "q\nz\n")
+		fsys := fsx.MemoryFS{
+			"f": {Data: []byte("1\n9\n3\n")},
+			"g": {Data: []byte("q\nx\n")},
+		}
+		testutil.Once(t, New, testutil.Case{
+			Name:  "two rejected files",
+			Stdin: strings.NewReader(patch),
+			FS:    fsys,
+			Args:  []string{"-p1", "-r", "all.rej"},
+			WantErr: "patching file f\nHunk #1 FAILED at 1.\n1 out of 1 hunks FAILED -- saving rejects to file all.rej\n" +
+				"patching file g\nHunk #1 FAILED at 1.\n1 out of 1 hunks FAILED -- saving rejects to file all.rej\n",
+			WantExit: 1,
+		})
+		checkFile(t, fsys, "all.rej", "@@ -1,3 +1,3 @@\n 1\n-2\n+X\n 3\n@@ -1,2 +1,2 @@\n q\n-w\n+z\n")
+	})
 }
 
 func TestRunReversed(t *testing.T) {

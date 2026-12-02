@@ -86,7 +86,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		return &coreutils.ExitError{Code: 2}
 	}
 
-	r := &runner{p: p, opts: opts, format: format, backed: map[string]bool{}, intermediate: map[string][]string{}}
+	r := &runner{p: p, opts: opts, format: format, backed: map[string]bool{}, rejected: map[string]bool{}, intermediate: map[string][]string{}}
 	status := false
 	for _, pr := range patches {
 		if opts.reverse {
