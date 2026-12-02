@@ -56,7 +56,7 @@ app like this:
 go install charm.land/turtle/coreutils@latest
 ```
 
-Check out pthe full coreutils module](/coreutils/README.md).
+Check out [the full coreutils module](/coreutils/README.md).
 
 ## [charm.land/turtle/shcoreutils](/shcoreutils/README.md)
 
