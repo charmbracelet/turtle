@@ -130,6 +130,14 @@ func TestRunApply(t *testing.T) {
 			WantErr:  "patching file f\n",
 		},
 		{
+			Name:     "crlf patch",
+			Patch:    strings.ReplaceAll(unifiedPatch("a/f", "b/f", "1\n2\n3\n", "1\nx\n3\n"), "\n", "\r\n"),
+			Contents: "1\n2\n3\n",
+			Args:     []string{"f"},
+			Want:     "1\nx\n3\n",
+			WantErr:  "(Stripping trailing CRs from patch.)\npatching file f\n",
+		},
+		{
 			Name:     "patch from a file",
 			Patch:    unifiedPatch("a/f", "b/f", "1\n2\n3\n", "1\nx\n3\n"),
 			Contents: "1\n2\n3\n",
