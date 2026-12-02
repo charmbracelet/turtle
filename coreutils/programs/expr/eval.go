@@ -463,6 +463,7 @@ func docolon(s, pattern value) (value, error) {
 	if err != nil {
 		return value{}, syntaxErrf("invalid regular expression: %v", err)
 	}
+	re.Longest()
 	loc := re.FindStringSubmatchIndex(str)
 	switch {
 	case loc == nil || re.NumSubexp() > 0 && loc[2] < 0:

@@ -307,6 +307,12 @@ func TestRunOptionO(t *testing.T) {
 			want:  "2:foo\n2:foo\n",
 		},
 		{
+			name:  "longest alternative",
+			args:  []string{"-o", "-E", "ab|abc"},
+			stdin: bytes.NewBufferString("abcd abc\n"),
+			want:  "abc\nabc\n",
+		},
+		{
 			name:  "fixed strings",
 			args:  []string{"-o", "-F", "a.c"},
 			stdin: bytes.NewBufferString("xa.cya.c\n"),
@@ -611,6 +617,12 @@ func TestRunOptionW(t *testing.T) {
 			args:     []string{"-w", "a"},
 			stdin:    bytes.NewBufferString("a_b\n"),
 			wantCode: 1,
+		},
+		{
+			name:  "longest alternative among patterns",
+			args:  []string{"-w", "-e", "foo", "-e", "foobar"},
+			stdin: bytes.NewBufferString("foobar\n"),
+			want:  "foobar\n",
 		},
 		{
 			name:  "digits and case",

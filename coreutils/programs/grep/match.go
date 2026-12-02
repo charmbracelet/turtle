@@ -55,6 +55,7 @@ func newMatcher(patterns []string, opts options) (*matcher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid regular expression: %v", err)
 	}
+	re.Longest()
 	// -w has no effect when -x is also given.
 	words := opts.words && !opts.whole
 	return &matcher{re: re, invert: opts.invert, words: words}, nil
