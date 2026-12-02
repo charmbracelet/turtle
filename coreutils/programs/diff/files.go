@@ -34,9 +34,14 @@ func (p *Prog) compareFiles(ctx context.Context, pr pair, opts options) (bool, e
 	if err != nil {
 		return false, &pathError{label: pr.name1, err: err}
 	}
-	data2, err := p.readFile(ctx, pr.path2, pr.missing2)
-	if err != nil {
-		return false, &pathError{label: pr.name2, err: err}
+	// Both operands being the standard input, it is read once and compared
+	// with itself, as GNU diff does.
+	data2 := data1
+	if pr.path1 != "" || pr.path2 != "" {
+		data2, err = p.readFile(ctx, pr.path2, pr.missing2)
+		if err != nil {
+			return false, &pathError{label: pr.name2, err: err}
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -68,10 +73,11 @@ func (p *Prog) compareFiles(ctx context.Context, pr pair, opts options) (bool, e
 	key := opts.keyOpts().Key()
 	changes := diff.Lines(a, b, key)
 	changes = opts.dropIgnored(changes, a, b, key)
-	// The side-by-side format writes the common lines too, so even equal
-	// files come out, as long as the common lines aren't suppressed.
-	sided := opts.format == sideFormat && !opts.suppressCommon
-	if len(changes) == 0 && !sided {
+	// The side-by-side and merged formats write the common lines too, so even
+	// equal files come out, unless the common lines are suppressed or only the
+	// brief report is asked for.
+	writesCommon := !opts.brief && (opts.format == ifdefFormat || opts.format == sideFormat && !opts.suppressCommon)
+	if len(changes) == 0 && !writesCommon {
 		return false, p.reportIdentical(pr, opts)
 	}
 	if err := ctx.Err(); err != nil {
