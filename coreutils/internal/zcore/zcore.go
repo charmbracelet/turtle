@@ -371,7 +371,7 @@ func (r *run) compressFile(ctx context.Context, operand string) {
 		return
 	}
 
-	dst, err := r.rt.FS.OpenFile(r.slash(out), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, fi.Mode().Perm())
+	dst, err := r.createOutput(out, fi.Mode().Perm())
 	if err != nil {
 		r.fail(operand, err)
 		return
@@ -467,7 +467,7 @@ func (r *run) decompressFile(ctx context.Context, operand string) {
 		return
 	}
 
-	dst, err := r.rt.FS.OpenFile(r.slash(out), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, fi.Mode().Perm())
+	dst, err := r.createOutput(out, fi.Mode().Perm())
 	if err != nil {
 		r.fail(operand, err)
 		return
@@ -566,6 +566,18 @@ func (r *run) exists(operand string) bool {
 // errors: the caller already reported the failure.
 func (r *run) remove(operand string) {
 	_ = r.rt.FS.Remove(r.slash(operand))
+}
+
+// createOutput creates a new output file. With -f, an existing output is
+// unlinked first, so a symbolic link or a read-only file is replaced rather
+// than followed or written through.
+func (r *run) createOutput(out string, perm fs.FileMode) (fsx.File, error) {
+	if r.opts.Force {
+		if err := r.rt.FS.Remove(r.slash(out)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return r.rt.FS.OpenFile(r.slash(out), os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 }
 
 // stdout writes the standard output, marking failures to write it.
