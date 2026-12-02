@@ -57,6 +57,12 @@ func TestRun(t *testing.T) {
 			want:  "foo\nbar\n",
 		},
 		{
+			name:  "empty operand pattern matches every line",
+			args:  []string{""},
+			stdin: bytes.NewBufferString("a\nb\n"),
+			want:  "a\nb\n",
+		},
+		{
 			name:  "last line without newline",
 			args:  []string{"foo"},
 			stdin: bytes.NewBufferString("bar\nfoo"),
@@ -261,6 +267,18 @@ func TestRunOptionEAndF(t *testing.T) {
 			want:  "foo\nbaz\n",
 		},
 		{
+			name:  "empty e pattern matches every line",
+			args:  []string{"-e", "a", "-e", ""},
+			stdin: bytes.NewBufferString("a\nb\n"),
+			want:  "a\nb\n",
+		},
+		{
+			name:  "trailing newline in e opens a null pattern",
+			args:  []string{"-e", "a\n"},
+			stdin: bytes.NewBufferString("a\nb\n"),
+			want:  "a\nb\n",
+		},
+		{
 			name:  "pattern starting with a hyphen",
 			args:  []string{"-e", "-v"},
 			stdin: bytes.NewBufferString("-v\nfoo\n"),
@@ -307,6 +325,20 @@ func TestRunOptionFFile(t *testing.T) {
 			stdin: bytes.NewBufferString("foo\nbaz\n"),
 			files: fsx.MemoryFS{"patterns": {Data: []byte("foo\n\n")}},
 			want:  "foo\nbaz\n",
+		},
+		{
+			name:     "empty pattern file matches nothing",
+			args:     []string{"-f", "e"},
+			stdin:    bytes.NewBufferString("a\nb\n"),
+			files:    fsx.MemoryFS{"e": {}},
+			wantCode: 1,
+		},
+		{
+			name:  "inverted empty pattern file selects every line",
+			args:  []string{"-v", "-f", "e"},
+			stdin: bytes.NewBufferString("a\nb\n"),
+			files: fsx.MemoryFS{"e": {}},
+			want:  "a\nb\n",
 		},
 		{
 			name:  "last pattern without a newline",

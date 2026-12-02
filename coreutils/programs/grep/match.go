@@ -41,6 +41,10 @@ func newMatcher(patterns []string, opts options) (*matcher, error) {
 	if len(parts) > 1 {
 		body = "(?:" + body + ")"
 	}
+	if len(parts) == 0 {
+		// An empty pattern file has no patterns, so nothing matches.
+		body = `[^\x00-\x{10FFFF}]`
+	}
 	if opts.whole {
 		body = `\A(?:` + body + `)\z`
 	}

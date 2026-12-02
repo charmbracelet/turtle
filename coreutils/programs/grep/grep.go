@@ -37,14 +37,14 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	if err := p.readSelectors(ctx, &opts); err != nil {
 		return err
 	}
-	patterns, files, err := p.collectPatterns(ctx, opts, operands)
-	if err != nil {
-		return err
-	}
-	if len(patterns) == 0 {
+	if len(opts.patternLists) == 0 && len(opts.patternFiles) == 0 && len(operands) == 0 {
 		stdopts.Errorf(p.Runtime, "grep", "no pattern given")
 		stdopts.TryHelp(p.Runtime, "grep")
 		return &coreutils.ExitError{Code: 2}
+	}
+	patterns, files, err := p.collectPatterns(ctx, opts, operands)
+	if err != nil {
+		return err
 	}
 	m, err := newMatcher(patterns, opts)
 	if err != nil {
@@ -147,11 +147,11 @@ func (p *Prog) readSelectors(ctx context.Context, opts *options) error {
 func (p *Prog) collectPatterns(ctx context.Context, opts options, operands []string) ([]string, []string, error) {
 	var patterns []string
 	if len(opts.patternLists) == 0 && len(opts.patternFiles) == 0 && len(operands) > 0 {
-		patterns = append(patterns, splitPatterns(operands[0])...)
+		patterns = append(patterns, strings.Split(operands[0], "\n")...)
 		operands = operands[1:]
 	}
 	for _, list := range opts.patternLists {
-		patterns = append(patterns, splitPatterns(list)...)
+		patterns = append(patterns, strings.Split(list, "\n")...)
 	}
 	for _, name := range opts.patternFiles {
 		if err := ctx.Err(); err != nil {
