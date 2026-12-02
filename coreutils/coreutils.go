@@ -109,6 +109,7 @@ func SystemRuntime(workingDir string) *Runtime {
 		FS:         fsx.SystemFS(""),
 		WorkingDir: wd,
 		Environ:    os.Environ,
+		Umask:      osUmask(),
 		Clock:      time.Now,
 	}
 	rt.Exec = func(ctx context.Context, opts ExecOpts) (int, error) {

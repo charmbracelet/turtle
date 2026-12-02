@@ -239,6 +239,13 @@ func TestRunSymbolicWithoutWho(t *testing.T) {
 			WantModes: map[string]fs.FileMode{"file.txt": 0o200},
 		},
 		{
+			Name:      "the umask keeps a write bit off a read-only file",
+			Files:     fsx.MemoryFS{"file.txt": {Mode: 0o444}},
+			Umask:     0o022,
+			Args:      []string{"+w", "file.txt"},
+			WantModes: map[string]fs.FileMode{"file.txt": 0o644},
+		},
+		{
 			Name:      "the umask filters the bits that are cleared",
 			Files:     fsx.MemoryFS{"file.txt": {Mode: 0o666}},
 			Umask:     0o022,
