@@ -227,6 +227,7 @@ func (p *Prog) runFiles(ctx context.Context, of *outFiles, cmds []*command, file
 		cmds:    cmds,
 		res:     res,
 		quiet:   quiet,
+		posix:   o.posix,
 		out:     out,
 		sep:     "\n",
 		lWidth:  o.lineLength,
@@ -416,6 +417,7 @@ type runner struct {
 	cmds        []*command
 	res         *runResult
 	quiet       bool
+	posix       bool
 	out         io.Writer
 	src         *source
 	sep         string // the record separator, a NUL with -z
@@ -629,6 +631,12 @@ func (r *runner) exec() (ctrl, error) {
 			r.pattern, r.curFile = line, name
 			r.lineNum, r.atLast, r.hasTerm, r.substituted = r.lineNum+1, last, hasTerm, false
 		case 'N':
+			// On the last line GNU sed ends the cycle, printing the pattern
+			// space, where POSIX deletes it. The check comes before reading,
+			// so the a, r and R text still follows the pattern space.
+			if r.atLast && !r.posix {
+				return ctrlEnd, nil
+			}
 			line, _, last, hasTerm, err := r.readLine()
 			switch {
 			case errors.Is(err, io.EOF):

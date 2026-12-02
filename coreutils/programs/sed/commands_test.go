@@ -182,7 +182,7 @@ func TestRunTextCommands(t *testing.T) {
 			// text stays scheduled until N reads a line or the script ends.
 			Stdin: strings.NewReader("a\ny\nz\n"),
 			Args:  []string{"-e", "p", "-e", "N", "-e", `/y/a\TXT`, "-e", "D"},
-			Want:  "a\ny\nTXT\nz\nTXT\n",
+			Want:  "a\ny\nTXT\nz\nz\nTXT\n",
 		},
 		{
 			Name: "a file that can't be read is treated as empty",
@@ -266,13 +266,19 @@ func TestRunLineCommands(t *testing.T) {
 			Name:  "D deletes up to the first newline",
 			Stdin: strings.NewReader("a\nb\nc\n"),
 			Args:  []string{"N;D"},
-			Want:  "",
+			Want:  "c\n",
 		},
 		{
 			Name:  "D restarts the cycle without reading",
 			Stdin: strings.NewReader("a\nb\nc\n"),
 			Args:  []string{"N;P;D"},
-			Want:  "a\nb\n",
+			Want:  "a\nb\nc\n",
+		},
+		{
+			Name:  "D deletes the pattern space at the end of the input with --posix",
+			Stdin: strings.NewReader("a\nb\nc\n"),
+			Args:  []string{"--posix", "N;D"},
+			Want:  "",
 		},
 		{
 			Name:  "D works like d without a newline",
@@ -290,7 +296,7 @@ func TestRunLineCommands(t *testing.T) {
 			Name:  "P writes up to the first newline",
 			Stdin: strings.NewReader("a\nb\nc\n"),
 			Args:  []string{"N;P"},
-			Want:  "a\na\nb\n",
+			Want:  "a\na\nb\nc\n",
 		},
 		{
 			Name:  "n writes and reads the next line",
@@ -323,10 +329,22 @@ func TestRunLineCommands(t *testing.T) {
 			Want:  "a\n3\nb\nc\n",
 		},
 		{
-			Name:  "N quits without output at the end of the input",
+			Name:  "N prints the pattern space at the end of the input",
 			Stdin: strings.NewReader("a\nb\n"),
 			Args:  []string{"1N;2N"},
+			Want:  "a\nb\n",
+		},
+		{
+			Name:  "N deletes the pattern space at the end of the input with --posix",
+			Stdin: strings.NewReader("a\nb\n"),
+			Args:  []string{"--posix", "1N;2N"},
 			Want:  "",
+		},
+		{
+			Name:  "N writes a text queued before the last line after the pattern space",
+			Stdin: strings.NewReader("a\n"),
+			Args:  []string{"-e", "1a\\X", "-e", "N"},
+			Want:  "a\nX\n",
 		},
 		{
 			Name:  "q quits the script",
@@ -392,7 +410,7 @@ func TestRunLineCommands(t *testing.T) {
 			Name:  "l writes the newlines of the pattern space escaped",
 			Stdin: strings.NewReader("a\nb\nc\n"),
 			Args:  []string{"N;l;d"},
-			Want:  "a\\nb$\n",
+			Want:  "a\\nb$\nc\n",
 		},
 		{
 			Name:  "l folds long lines",
