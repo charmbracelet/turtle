@@ -327,6 +327,9 @@
   directory its target is in, where GNU sed keeps to targets beside the
   link; a dangling link is reported as an input file that can't be read
   rather than edited as an empty file.
+* `N` on the last line ends the cycle printing the pattern space, as GNU
+  sed does, where POSIX quits without printing it: `--posix` keeps the
+  POSIX behavior.
 
 ### shasum
 
