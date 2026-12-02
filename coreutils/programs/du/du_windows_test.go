@@ -15,6 +15,6 @@ func TestRunBackslashOperands(t *testing.T) {
 		Name: "a backslash operand names its file",
 		FS:   tree,
 		Args: []string{"tree\\a"},
-		Want: "2 tree/a\n",
+		Want: "2\ttree/a\n",
 	})
 }
