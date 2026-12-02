@@ -2,6 +2,7 @@ package patch
 
 import (
 	"io/fs"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -518,6 +519,77 @@ func TestRunNames(t *testing.T) {
 			WantErr: "File to patch: patching file f\n",
 		})
 		checkFile(t, fsys, "f", "1\nx\n3\n")
+	})
+
+	t.Run("a dotdot name refused, leaving nothing outside", func(t *testing.T) {
+		fsys := fsx.MemoryFS{"x/y/keep": {Data: []byte("keep\n")}}
+		testutil.Once(t, New, testutil.Case{
+			Name:     "dotdot",
+			Stdin:    strings.NewReader("--- /dev/null\n+++ b/../../escaped.txt\n@@ -0,0 +1 @@\n+pwned\n"),
+			FS:       fsys,
+			Dir:      "x/y",
+			Args:     []string{"-p1"},
+			WantErr:  "Ignoring potentially dangerous file name ../../escaped.txt\nFile to patch: Skipping patch.\n",
+			WantExit: 1,
+		})
+		checkMissing(t, fsys, "escaped.txt")
+	})
+
+	t.Run("an absolute name refused with -p0", func(t *testing.T) {
+		fsys := fsx.MemoryFS{"f": {Data: []byte("1\n2\n3\n")}}
+		testutil.Once(t, New, testutil.Case{
+			Name:     "absolute",
+			Stdin:    strings.NewReader("--- /dev/null\n+++ /abs/name\n@@ -0,0 +1 @@\n+pwned\n"),
+			FS:       fsys,
+			Args:     []string{"-p0"},
+			WantErr:  "Ignoring potentially dangerous file name /abs/name\nFile to patch: Skipping patch.\n",
+			WantExit: 1,
+		})
+		checkMissing(t, fsys, "/abs/name")
+	})
+
+	t.Run("a backslash dotdot name refused on Windows", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("backslashes are separators on Windows only")
+		}
+		fsys := fsx.MemoryFS{}
+		testutil.Once(t, New, testutil.Case{
+			Name:     "backslash",
+			Stdin:    strings.NewReader("--- /dev/null\n+++ ..\\escaped.txt\n@@ -0,0 +1 @@\n+pwned\n"),
+			FS:       fsys,
+			Args:     []string{"-p0"},
+			WantErr:  "Ignoring potentially dangerous file name ..\\escaped.txt\nFile to patch: Skipping patch.\n",
+			WantExit: 1,
+		})
+		checkMissing(t, fsys, "..\\escaped.txt")
+	})
+
+	t.Run("a refused name skipped while the other files are patched", func(t *testing.T) {
+		fsys := fsx.MemoryFS{"g": {Data: []byte("1\n2\n3\n")}}
+		patch := "--- /dev/null\n+++ b/../evil\n@@ -0,0 +1 @@\n+pwned\n" +
+			unifiedPatch("a/g", "b/g", "1\n2\n3\n", "1\nx\n3\n")
+		testutil.Once(t, New, testutil.Case{
+			Name:     "multi",
+			Stdin:    strings.NewReader(patch),
+			FS:       fsys,
+			Args:     []string{"-p1"},
+			WantErr:  "Ignoring potentially dangerous file name ../evil\nFile to patch: Skipping patch.\npatching file g\n",
+			WantExit: 1,
+		})
+		checkFile(t, fsys, "g", "1\nx\n3\n")
+		checkMissing(t, fsys, "evil")
+	})
+
+	t.Run("a refused name beside one that exists", func(t *testing.T) {
+		fsys := fsx.MemoryFS{"sub/f": {Data: []byte("1\n2\n3\n")}}
+		testutil.Once(t, New, testutil.Case{
+			Name:    "beside",
+			Stdin:   strings.NewReader(unifiedPatch("../f", "f", "1\n2\n3\n", "1\nx\n3\n")),
+			FS:      fsys,
+			Args:    []string{"-p0", "-d", "sub"},
+			WantErr: "Ignoring potentially dangerous file name ../f\npatching file f\n",
+		})
+		checkFile(t, fsys, "sub/f", "1\nx\n3\n")
 	})
 }
 
