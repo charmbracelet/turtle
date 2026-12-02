@@ -208,6 +208,37 @@ func TestParseIndented(t *testing.T) {
 	checkHunks(t, patches[0].Hunks, SplitLines([]byte("a\n")), SplitLines([]byte("b\n")))
 }
 
+func TestParseMailSignature(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		a, b string
+	}{
+		{
+			name: "signature after the last hunk",
+			data: "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n-- \n2.43.0\n",
+			a:    "a\n", b: "b\n",
+		},
+		{
+			name: "signature separator deleted inside a hunk",
+			data: "--- a/x\n+++ b/x\n@@ -1,2 +1 @@\n-- \n a\n",
+			a:    "- \na\n", b: "a\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			patches, err := ParseUnified(test.data)
+			if err != nil {
+				t.Fatalf("ParseUnified() error = %v", err)
+			}
+			if len(patches) != 1 {
+				t.Fatalf("got %d patches, want 1", len(patches))
+			}
+			checkHunks(t, patches[0].Hunks, SplitLines([]byte(test.a)), SplitLines([]byte(test.b)))
+		})
+	}
+}
+
 func TestParseEmpty(t *testing.T) {
 	for _, data := range []string{"", "\n", "just some text\n"} {
 		patches, err := ParseUnified(data)
