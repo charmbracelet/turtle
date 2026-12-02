@@ -94,7 +94,9 @@ func (p *Prog) decode(ctx context.Context, br *bufio.Reader, in input.Input, out
 		stdopts.Errorf(p.Runtime, "uudecode", "%s: %v", in.Label(), err)
 		return &coreutils.ExitError{Code: 1, Err: err}
 	}
-	mode := spec(0, false, 0)
+	// Only the file access permission bits of the header are restored, so
+	// setuid, setgid and sticky bits never reach the created file.
+	mode := spec(0, false, 0) & fs.ModePerm
 
 	name := header.Name
 	if outfile != nil {
