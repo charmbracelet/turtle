@@ -316,3 +316,44 @@ func TestExecHandlerNestedEnvChdir(t *testing.T) {
 		}
 	})
 }
+
+func TestExecHandlerEnvironment(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		script string
+		want   string
+	}{
+		{"prefix assignment overrides export", "export FOO=old; FOO=new printenv FOO", "new\n"},
+		{"prefix assignment overrides export in nested utility", "export FOO=old; printf '' | FOO=new xargs printenv FOO", "new\n"},
+		{"local overrides export", "export X=1; f(){ local X=2; printenv X; }; f", "2\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			out, err := runScript(t, t.TempDir(), test.script)
+			if err != nil {
+				t.Fatalf("unexpected error: %v (output %q)", err, out)
+			}
+			if out != test.want {
+				t.Errorf("got %q, want %q", out, test.want)
+			}
+		})
+	}
+	t.Run("env lists one entry per name", func(t *testing.T) {
+		t.Parallel()
+		out, err := runScript(t, t.TempDir(), "export FOO=old; FOO=new env")
+		if err != nil {
+			t.Fatalf("unexpected error: %v (output %q)", err, out)
+		}
+		var entries []string
+		for line := range strings.SplitSeq(out, "\n") {
+			if strings.HasPrefix(line, "FOO=") {
+				entries = append(entries, line)
+			}
+		}
+		if !slices.Equal(entries, []string{"FOO=new"}) {
+			t.Errorf("FOO entries = %q, want [FOO=new]", entries)
+		}
+	})
+}
