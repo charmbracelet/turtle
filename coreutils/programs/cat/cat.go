@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"unicode"
 	"unicode/utf8"
 
@@ -22,6 +24,7 @@ import (
 	"charm.land/turtle/coreutils/internal/input"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
+	"charm.land/turtle/fsx"
 )
 
 // Prog is the cat core utility.
@@ -60,6 +63,11 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		}
 		if !in.Stdin && in.Name == "" {
 			stdopts.Errorf(p.Runtime, "cat", "invalid zero-length file name")
+			ok = false
+			continue
+		}
+		if p.isOutputFile(in) {
+			stdopts.Errorf(p.Runtime, "cat", "%s: input file is output file", in.Label())
 			ok = false
 			continue
 		}
@@ -118,6 +126,85 @@ func (p *Prog) cat(ctx context.Context, in input.Input, pr *printer) error {
 			return err
 		}
 	}
+}
+
+// isOutputFile reports whether the input is the regular file the standard
+// output writes to, with its read position behind the write position, as GNU
+// cat checks: copying it would read back what is written, without end. The
+// write position is the end of the file when the output appends, or when it
+// can't be told whether it does.
+func (p *Prog) isOutputFile(in input.Input) bool {
+	ws, ok := p.Stdout.(interface{ Stat() (fs.FileInfo, error) })
+	if !ok {
+		return false
+	}
+	wo, err := ws.Stat()
+	if err != nil || !wo.Mode().IsRegular() {
+		return false
+	}
+	ri, err := p.inputInfo(in)
+	if err != nil || !ri.Mode().IsRegular() || !sameFile(ri, wo) {
+		return false
+	}
+	var inPos int64
+	if in.Stdin {
+		s, ok := p.Stdin.(io.Seeker)
+		if !ok {
+			return false
+		}
+		if inPos, err = s.Seek(0, io.SeekCurrent); err != nil {
+			return false
+		}
+	}
+	outPos, ok := p.outputPos()
+	return ok && inPos < outPos
+}
+
+// outputPos returns the position the next write to the standard output goes
+// to, leaving its offset as it was.
+func (p *Prog) outputPos() (int64, bool) {
+	s, ok := p.Stdout.(io.Seeker)
+	if !ok {
+		return 0, false
+	}
+	cur, err := s.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return 0, false
+	}
+	if appending, known := appendMode(p.Stdout); known && !appending {
+		return cur, true
+	}
+	end, err := s.Seek(0, io.SeekEnd)
+	if _, rerr := s.Seek(cur, io.SeekStart); err != nil || rerr != nil {
+		return 0, false
+	}
+	return end, true
+}
+
+// inputInfo returns the file information of the input.
+func (p *Prog) inputInfo(in input.Input) (fs.FileInfo, error) {
+	if in.Stdin {
+		rs, ok := p.Stdin.(interface{ Stat() (fs.FileInfo, error) })
+		if !ok {
+			return nil, fs.ErrNotExist
+		}
+		return rs.Stat()
+	}
+	if p.FS == nil {
+		return nil, fs.ErrNotExist
+	}
+	return fs.Stat(p.FS, p.FsName(in.Name))
+}
+
+// sameFile reports whether two file informations describe the same file. The
+// memory file system shares entries between links, while the operating system
+// one compares their device and inode numbers.
+func sameFile(a, b fs.FileInfo) bool {
+	if ma, ok := a.Sys().(*fsx.MemoryFile); ok {
+		mb, ok := b.Sys().(*fsx.MemoryFile)
+		return ok && ma == mb
+	}
+	return os.SameFile(a, b)
 }
 
 // copyRaw writes the bytes of r to w as they are read.
