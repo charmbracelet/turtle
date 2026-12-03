@@ -8,6 +8,7 @@ import (
 	"os/user"
 	"path"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -568,9 +569,19 @@ func (e deleteExpr) eval(s *state, f file) bool {
 		// GNU find skips the current directory given as a starting point.
 		return true
 	}
-	err := refusedDelete(f.name)
+	name := f.fsName
+	var err error
+	if f.depth == 0 && endsInDot(f.name) {
+		// The cleaned name would remove the directory itself; the name as
+		// given lets the system refuse it, as it does for GNU find. Windows
+		// drops such trailing components itself, so it's refused here.
+		name = s.p.FsAbs(f.name)
+		if runtime.GOOS == "windows" {
+			err = syscall.EINVAL
+		}
+	}
 	if err == nil {
-		err = s.p.FS.Remove(f.fsName)
+		err = s.p.FS.Remove(name)
 	}
 	if err == nil {
 		return true
@@ -583,22 +594,15 @@ func (e deleteExpr) eval(s *state, f file) bool {
 	return false
 }
 
-// refusedDelete returns the error the kernel gives for removing a pathname
-// whose last component is "." or "..", or nil for any other one. Such a
-// name is never removed, so the file system isn't asked: a starting point
-// like "./" would otherwise remove the directory find runs in.
-func refusedDelete(name string) error {
+// endsInDot reports whether the last component of a pathname, ignoring
+// trailing slashes, is "." or "..".
+func endsInDot(name string) bool {
 	trimmed := strings.TrimRight(name, "/")
 	if trimmed == "" {
-		return nil
+		return false
 	}
-	switch basename(trimmed) {
-	case ".":
-		return syscall.EINVAL
-	case "..":
-		return fsx.ErrNotEmpty
-	}
-	return nil
+	base := basename(trimmed)
+	return base == "." || base == ".."
 }
 
 // execExpr is the -exec, -execdir, -ok and -okdir primary. In the

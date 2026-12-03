@@ -408,22 +408,22 @@ func TestRunDeleteDotStartingPoint(t *testing.T) {
 		name     string
 		arg      string
 		kept     string // the pathname below the working directory which must remain
-		wantErr  string
+		wantErr  string // the start of the diagnostic, whose reason is the system's
 		wantCode int
 	}{
 		{name: "the current directory is skipped", arg: ".", kept: "sub"},
 		{
-			name:     "a trailing slash on the current directory is refused",
+			name:     "removing the current directory with a trailing slash fails",
 			arg:      "./",
 			kept:     "sub",
-			wantErr:  "find: cannot delete './': invalid argument\n",
+			wantErr:  "find: cannot delete './': ",
 			wantCode: 1,
 		},
 		{
-			name:     "the parent directory is refused",
+			name:     "removing the parent directory fails after its contents",
 			arg:      "..",
 			kept:     "",
-			wantErr:  "find: cannot delete '..': directory not empty\n",
+			wantErr:  "find: cannot delete '..': ",
 			wantCode: 1,
 		},
 	}
@@ -451,8 +451,8 @@ func TestRunDeleteDotStartingPoint(t *testing.T) {
 			if code != test.wantCode {
 				t.Errorf("Run() exit code = %d, want %d", code, test.wantCode)
 			}
-			if got := stderr.String(); got != test.wantErr {
-				t.Errorf("Run() stderr = %q, want %q", got, test.wantErr)
+			if got := stderr.String(); test.wantErr == "" && got != "" || !strings.HasPrefix(got, test.wantErr) {
+				t.Errorf("Run() stderr = %q, want it to start with %q", got, test.wantErr)
 			}
 			if _, err := os.Stat(filepath.Join(sub, "x")); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("sub/x still exists, its removal error = %v", err)
