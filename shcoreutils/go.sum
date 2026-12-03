@@ -1,5 +1,5 @@
-charm.land/turtle/coreutils v0.2.0 h1:s4AZE1UItfY1b0vYG7z2YncRoRk22Lt73HdrKL7oeV4=
-charm.land/turtle/coreutils v0.2.0/go.mod h1:ZVaLgT+X7laeI7YH1yicVQyZqsNxlp6sUi0Hx6+bpv4=
+charm.land/turtle/coreutils v0.2.1 h1:yDQSUPweTsQny0KnlYcgRwXdqIlUhErnxxeIxMDvelc=
+charm.land/turtle/coreutils v0.2.1/go.mod h1:ZVaLgT+X7laeI7YH1yicVQyZqsNxlp6sUi0Hx6+bpv4=
 charm.land/turtle/fsx v0.1.0 h1:aLfJDb+DHetjp/mavgQpSAaMEorEIqxQFSXHyXmCdEk=
 charm.land/turtle/fsx v0.1.0/go.mod h1:Z+4npHHcle4TAFLmNSvZi7p17/aJp4fK6NHyIuYhfm4=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
@@ -18,5 +18,5 @@ golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
 golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
 golang.org/x/term v0.48.0 h1:G6UU1eiSB8nl3DzeUGt7Mg+2SctI8tPS6Z5/mBt6cOk=
 golang.org/x/term v0.48.0/go.mod h1:BRDLHCZr2SUjIeBHHpRyQeC9xzSAVbzY2rvKgafnHf4=
-mvdan.cc/sh/v3 v3.14.1-0.20261130235233-0f3ee29db907 h1:o9f+WCRoxOVoBAJeMrHr4boV45MTsC/JZdT+QWC8JfY=
-mvdan.cc/sh/v3 v3.14.1-0.20261130235233-0f3ee29db907/go.mod h1:Z3mlCQ0jX906qhLIGyKq1W/pe7r+M73sfDet3i4UqDg=
+mvdan.cc/sh/v3 v3.15.0 h1:qGePM7p8RUmyazU6Gi9meJgKEahtiYny1/+3mTyUmsA=
+mvdan.cc/sh/v3 v3.15.0/go.mod h1:aw88YuG4RsL9nGYgFX6kUamy1LoPBE6nS8enb4agjRI=

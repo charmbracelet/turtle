@@ -3,8 +3,8 @@ module charm.land/turtle/shcoreutils
 go 1.26.8
 
 require (
-	charm.land/turtle/coreutils v0.2.0
-	mvdan.cc/sh/v3 v3.14.1-0.20261130235233-0f3ee29db907
+	charm.land/turtle/coreutils v0.2.1
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (
