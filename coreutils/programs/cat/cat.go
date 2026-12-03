@@ -128,9 +128,11 @@ func (p *Prog) cat(ctx context.Context, in input.Input, pr *printer) error {
 	}
 }
 
-// isOutputFile reports whether the input is a non-empty regular file that the
-// standard output also writes to. Copying such an input would read back what
-// is written, without end.
+// isOutputFile reports whether the input is the regular file the standard
+// output writes to, with its read position behind the write position, as GNU
+// cat checks: copying it would read back what is written, without end. The
+// write position is the end of the file when the output appends, or when it
+// can't be told whether it does.
 func (p *Prog) isOutputFile(in input.Input) bool {
 	ws, ok := p.Stdout.(interface{ Stat() (fs.FileInfo, error) })
 	if !ok {
@@ -141,10 +143,42 @@ func (p *Prog) isOutputFile(in input.Input) bool {
 		return false
 	}
 	ri, err := p.inputInfo(in)
-	if err != nil || !ri.Mode().IsRegular() || ri.Size() == 0 {
+	if err != nil || !ri.Mode().IsRegular() || !sameFile(ri, wo) {
 		return false
 	}
-	return sameFile(ri, wo)
+	var inPos int64
+	if in.Stdin {
+		s, ok := p.Stdin.(io.Seeker)
+		if !ok {
+			return false
+		}
+		if inPos, err = s.Seek(0, io.SeekCurrent); err != nil {
+			return false
+		}
+	}
+	outPos, ok := p.outputPos()
+	return ok && inPos < outPos
+}
+
+// outputPos returns the position the next write to the standard output goes
+// to, leaving its offset as it was.
+func (p *Prog) outputPos() (int64, bool) {
+	s, ok := p.Stdout.(io.Seeker)
+	if !ok {
+		return 0, false
+	}
+	cur, err := s.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return 0, false
+	}
+	if appending, known := appendMode(p.Stdout); known && !appending {
+		return cur, true
+	}
+	end, err := s.Seek(0, io.SeekEnd)
+	if _, rerr := s.Seek(cur, io.SeekStart); err != nil || rerr != nil {
+		return 0, false
+	}
+	return end, true
 }
 
 // inputInfo returns the file information of the input.

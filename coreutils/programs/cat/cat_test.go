@@ -604,6 +604,32 @@ func TestRunOutputIsInput(t *testing.T) {
 		}
 	})
 
+	t.Run("system file written from its start", func(t *testing.T) {
+		if _, known := appendMode(os.Stdout); !known {
+			t.Skip("the append mode of a file can't be told here")
+		}
+		dir := t.TempDir()
+		path := filepath.Join(dir, "f")
+		if err := os.WriteFile(path, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Like "cat f 1<> f", which GNU cat copies over itself.
+		out, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Close()
+
+		stderr := new(bytes.Buffer)
+		rt := &coreutils.Runtime{Stdout: out, Stderr: stderr, FS: fsx.SystemFS(dir)}
+		if err := New(rt).Run(t.Context(), "f"); err != nil {
+			t.Errorf("Run() error = %v (stderr %q)", err, stderr.String())
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != "x\n" {
+			t.Errorf("f = %q, %v, want %q", got, err, "x\n")
+		}
+	})
+
 	t.Run("memory file opened for append", func(t *testing.T) {
 		mfs := fsx.MemoryFS{
 			"f": {Data: []byte("x\n")},
