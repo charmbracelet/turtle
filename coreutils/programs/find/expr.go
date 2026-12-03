@@ -8,9 +8,11 @@ import (
 	"os/user"
 	"path"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"charm.land/turtle/coreutils/internal/fileinfo"
@@ -563,7 +565,24 @@ func (e minDepthExpr) eval(s *state, f file) bool { return true }
 type deleteExpr struct{}
 
 func (e deleteExpr) eval(s *state, f file) bool {
-	err := s.p.FS.Remove(f.fsName)
+	if f.name == "." {
+		// GNU find skips the current directory given as a starting point.
+		return true
+	}
+	name := f.fsName
+	var err error
+	if f.depth == 0 && endsInDot(f.name) {
+		// The cleaned name would remove the directory itself; the name as
+		// given lets the system refuse it, as it does for GNU find. Windows
+		// drops such trailing components itself, so it's refused here.
+		name = s.p.FsAbs(f.name)
+		if runtime.GOOS == "windows" {
+			err = syscall.EINVAL
+		}
+	}
+	if err == nil {
+		err = s.p.FS.Remove(name)
+	}
 	if err == nil {
 		return true
 	}
@@ -573,6 +592,17 @@ func (e deleteExpr) eval(s *state, f file) bool {
 	stdopts.Errorf(s.p.Runtime, "find", "cannot delete '%s': %v", f.name, patherr.Unwrap(err))
 	s.failed = true
 	return false
+}
+
+// endsInDot reports whether the last component of a pathname, ignoring
+// trailing slashes, is "." or "..".
+func endsInDot(name string) bool {
+	trimmed := strings.TrimRight(name, "/")
+	if trimmed == "" {
+		return false
+	}
+	base := basename(trimmed)
+	return base == "." || base == ".."
 }
 
 // execExpr is the -exec, -execdir, -ok and -okdir primary. In the
