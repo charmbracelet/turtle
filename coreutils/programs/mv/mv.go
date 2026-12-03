@@ -196,7 +196,9 @@ func sameFile(a, b fs.FileInfo) bool {
 // moveAcross moves a file between file systems, where renaming doesn't work:
 // the file, or hierarchy rooted at it, is duplicated with its mode and times
 // over the destination, and the source is removed. An existing destination is
-// replaced, except for a directory holding entries, which stays.
+// replaced, except for a directory holding entries, which stays. Any other
+// existing destination is only replaced once the copy is complete, so a
+// failed copy leaves it as it was.
 func (p *Prog) moveAcross(ctx context.Context, e fsop.Pair, fi fs.FileInfo) error {
 	dfi, err := p.FS.Lstat(e.Dst)
 	switch {
@@ -211,9 +213,13 @@ func (p *Prog) moveAcross(ctx context.Context, e fsop.Pair, fi fs.FileInfo) erro
 			return fmt.Errorf("cannot remove '%s': directory not empty", e.DstName)
 		}
 	case err == nil:
-		if err := p.FS.Remove(e.Dst); err != nil {
-			return fmt.Errorf("cannot remove '%s': %v", e.DstName, patherr.Unwrap(err))
+		if err := p.copyReplacing(ctx, e, fi); err != nil {
+			return err
 		}
+		if err := p.removeTree(ctx, e.Src); err != nil {
+			return fmt.Errorf("cannot remove '%s': %v", e.SrcName, patherr.Unwrap(err))
+		}
+		return nil
 	}
 	if err := p.copyEntry(ctx, e, fi); err != nil {
 		return err
@@ -222,6 +228,42 @@ func (p *Prog) moveAcross(ctx context.Context, e fsop.Pair, fi fs.FileInfo) erro
 		return fmt.Errorf("cannot remove '%s': %v", e.SrcName, patherr.Unwrap(err))
 	}
 	return nil
+}
+
+// copyReplacing duplicates the source under a temporary name next to the
+// existing destination, then renames it over the destination, which stays
+// untouched when the copy fails. The rename replaces a symbolic link or a
+// hard link itself rather than writing through it.
+func (p *Prog) copyReplacing(ctx context.Context, e fsop.Pair, fi fs.FileInfo) error {
+	tmp, err := p.tempName(e.Dst)
+	if err != nil {
+		return fmt.Errorf("cannot create a temporary file for '%s': %v", e.DstName, patherr.Unwrap(err))
+	}
+	if err := p.copyEntry(ctx, fsop.Pair{Src: e.Src, Dst: tmp, SrcName: e.SrcName, DstName: e.DstName}, fi); err != nil {
+		_ = p.removeTree(context.WithoutCancel(ctx), tmp)
+		return err
+	}
+	if err := p.FS.Rename(tmp, e.Dst); err != nil {
+		_ = p.removeTree(context.WithoutCancel(ctx), tmp)
+		return fmt.Errorf("cannot replace '%s': %v", e.DstName, patherr.Unwrap(err))
+	}
+	return nil
+}
+
+// tempName returns an unused name in the directory of name, for a copy
+// that is renamed over it once complete.
+func (p *Prog) tempName(name string) (string, error) {
+	dir, base := path.Split(name)
+	for i := 0; ; i++ {
+		tmp := fmt.Sprintf("%s.%s.mv-tmp-%d", dir, base, i)
+		_, err := p.FS.Lstat(tmp)
+		if errors.Is(err, fs.ErrNotExist) {
+			return tmp, nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
 }
 
 // copyEntry duplicates a symbolic link, a file, or the hierarchy rooted at a

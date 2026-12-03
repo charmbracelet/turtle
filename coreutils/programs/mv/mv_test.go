@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
+	"path"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -791,14 +793,28 @@ func TestRunNoTargetDirectory(t *testing.T) {
 }
 
 // crossFS wraps a MemoryFS whose renames always fail as cross-device moves, so
-// mv falls back to duplicating the file and removing the source.
+// mv falls back to duplicating the file and removing the source. Renaming
+// mv's own temporary copy stays on one device and works. Opening the files
+// named in unreadable fails.
 type crossFS struct {
 	fsx.MemoryFS
+	unreadable []string
 }
 
 // Rename implements fsx.RenameFS.
 func (m *crossFS) Rename(oldPath, newPath string) error {
+	if strings.Contains(path.Base(oldPath), ".mv-tmp-") {
+		return m.MemoryFS.Rename(oldPath, newPath)
+	}
 	return &fs.PathError{Op: "rename", Path: oldPath, Err: exdev}
+}
+
+// Open implements fs.FS.
+func (m *crossFS) Open(name string) (fs.File, error) {
+	if slices.Contains(m.unreadable, name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	return m.MemoryFS.Open(name)
 }
 
 func TestRunCrossDevice(t *testing.T) {
@@ -826,6 +842,26 @@ func TestRunCrossDevice(t *testing.T) {
 			want:   map[string]string{"b.txt": "new"},
 			absent: []string{"a.txt"},
 		}))
+	})
+
+	t.Run("keeps the destination when the copy fails", func(t *testing.T) {
+		files := fsx.MemoryFS{"a.txt": {Data: []byte("new")}, "b.txt": {Data: []byte("old")}}
+		var stdout, stderr bytes.Buffer
+		rt := &coreutils.Runtime{FS: &crossFS{MemoryFS: files, unreadable: []string{"a.txt"}}, Stdout: &stdout, Stderr: &stderr}
+		if err := New(rt).Run(t.Context(), "a.txt", "b.txt"); err == nil {
+			t.Fatalf("Run() succeeded, want an error (stderr %q)", stderr.String())
+		}
+		if got := string(files["b.txt"].Data); got != "old" {
+			t.Errorf("b.txt = %q, want %q", got, "old")
+		}
+		if _, ok := files["a.txt"]; !ok {
+			t.Error("a.txt was removed")
+		}
+		for name := range files {
+			if strings.Contains(name, ".mv-tmp-") {
+				t.Errorf("temporary file %q left behind", name)
+			}
+		}
 	})
 
 	t.Run("moves a directory with its contents", func(t *testing.T) {
