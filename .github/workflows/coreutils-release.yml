@@ -1,0 +1,35 @@
+name: coreutils-release
+
+on:
+  push:
+    tags:
+      - 'coreutils/v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup Mise
+        uses: jdx/mise-action@v2.4.4
+
+      - name: Cache Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version: ''
+          cache: true
+          cache-dependency-path: coreutils/go.mod
+
+      - name: Release
+        run: goreleaser release --clean -f coreutils/.goreleaser.yaml
+        env:
+          GOWORK: 'off'
+          GITHUB_TOKEN: ${{ github.token }}
+          GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}

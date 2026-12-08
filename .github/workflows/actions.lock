@@ -7,6 +7,10 @@ workflows:
         - 'actions/checkout@v5.1.0'
         - 'actions/setup-go@v7.1.0'
         - 'jdx/mise-action@v2.4.4'
+    '.github/workflows/coreutils-release.yml':
+        - 'actions/checkout@v5.1.0'
+        - 'actions/setup-go@v7.1.0'
+        - 'jdx/mise-action@v2.4.4'
 dependencies:
     'actions/checkout@v5.1.0':
         ref: 'v5.1.0'

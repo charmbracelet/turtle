@@ -72,6 +72,11 @@ tasks:
           MODULE: '{{.ITEM}}'
           CMD: GOWORK=off go build ./...
 
+  release:test:
+    desc: Test the coreutils release locally (snapshot, artifacts in coreutils/dist)
+    cmds:
+      - GOWORK=off GORELEASER_CURRENT_TAG=coreutils/$(cat coreutils/version.txt) goreleaser release --snapshot --clean -f coreutils/.goreleaser.yaml
+
   bin:
     desc: Build all coreutils binaries into bin/
     cmds:

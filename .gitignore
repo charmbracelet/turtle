@@ -26,3 +26,6 @@ go.work.sum
 
 # Built coreutils binaries
 /bin/
+
+# GoReleaser build output
+coreutils/dist/
