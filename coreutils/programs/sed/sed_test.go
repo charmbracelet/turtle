@@ -1477,3 +1477,77 @@ func TestRunInPlaceNoBackup(t *testing.T) {
 		t.Errorf("directory holds %d files, want 1", len(fsys))
 	}
 }
+
+// TestRunCRLF checks how a carriage return before the newline is taken,
+// which Windows treats as part of the line ending and the other platforms
+// as an ordinary character of the record.
+func TestRunCRLF(t *testing.T) {
+	tests := []testutil.Case{
+		{
+			Name:        "substitute with the dollar anchor",
+			Args:        []string{"s/b$/X/"},
+			Stdin:       strings.NewReader("a\r\nb\r\n"),
+			Want:        "a\r\nb\r\n",
+			WantWindows: "a\nX\n",
+		},
+		{
+			Name:        "address with the line anchors",
+			Args:        []string{"/^b$/d"},
+			Stdin:       strings.NewReader("a\r\nb\r\n"),
+			Want:        "a\r\nb\r\n",
+			WantWindows: "a\n",
+		},
+		{
+			Name:        "pattern space output drops the carriage returns",
+			Args:        []string{"s/a/X/"},
+			Stdin:       strings.NewReader("a\r\nb\r\n"),
+			Want:        "X\r\nb\r\n",
+			WantWindows: "X\nb\n",
+		},
+		{
+			Name:        "N joins the trimmed records",
+			Args:        []string{"N;s/a\\nb/a\\nB/"},
+			Stdin:       strings.NewReader("a\r\nb\r\n"),
+			Want:        "a\r\nb\r\n",
+			WantWindows: "a\nB\n",
+		},
+		{
+			Name:  "last record without a newline keeps its carriage returns",
+			Args:  []string{"s/a/X/"},
+			Stdin: strings.NewReader("a\r"),
+			Want:  "X\r",
+		},
+		{
+			Name:  "the null separator keeps the carriage returns",
+			Args:  []string{"-z", "s/a/X/"},
+			Stdin: strings.NewReader("a\r\x00"),
+			Want:  "X\r\x00",
+		},
+		{
+			Name:        "script file of -f",
+			Args:        []string{"-f", "script"},
+			Stdin:       strings.NewReader("a\n"),
+			FS:          stringsFS(map[string]string{"script": "s/a/X/\r\n"}),
+			WantErr:     "sed: unknown flag in s command: \r\n",
+			WantExit:    2,
+			WantWindows: "X\n",
+		},
+		{
+			Name:        "file of the r command",
+			Args:        []string{"1r rfile"},
+			Stdin:       strings.NewReader("a\n"),
+			FS:          stringsFS(map[string]string{"rfile": "x\r\n"}),
+			Want:        "a\nx\r\n",
+			WantWindows: "a\nx\n",
+		},
+		{
+			Name:        "file of the R command",
+			Args:        []string{"R rfile"},
+			Stdin:       strings.NewReader("a\nb\n"),
+			FS:          stringsFS(map[string]string{"rfile": "x\r\n"}),
+			Want:        "a\nx\r\nb\n",
+			WantWindows: "a\nx\nb\n",
+		},
+	}
+	runCases(t, tests)
+}

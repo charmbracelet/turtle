@@ -3,6 +3,7 @@ package textutil
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -180,4 +181,62 @@ func TestEach(t *testing.T) {
 			t.Errorf("Each returned %v, want %v", err, context.Canceled)
 		}
 	})
+}
+
+func TestTrimEOLCR(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+		sep  byte
+		want string
+	}{
+		{name: "carriage returns are trimmed", line: "a\r\r", sep: '\n', want: "a"},
+		{name: "a lone carriage return", line: "a\rb", sep: '\n', want: "a\rb"},
+		{name: "a line without them", line: "a\n", sep: '\n', want: "a\n"},
+		{name: "the null separator keeps them", line: "a\r", sep: 0, want: "a\r"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			want := test.want
+			if runtime.GOOS != "windows" && test.want != test.line {
+				want = test.line
+			}
+			if got := TrimEOLCR(test.line, test.sep); got != want {
+				t.Errorf("TrimEOLCR(%q, %d) = %q, want %q", test.line, test.sep, got, want)
+			}
+			got := TrimEOLCR([]byte(test.line), test.sep)
+			if string(got) != want {
+				t.Errorf("TrimEOLCR(%q, %d) = %q, want %q", test.line, test.sep, got, want)
+			}
+		})
+	}
+}
+
+func TestTrimCRLF(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want string
+	}{
+		{name: "carriage returns before newlines", text: "a\r\nb\r\n", want: "a\nb\n"},
+		{name: "only the last of a run goes", text: "a\r\r\n", want: "a\r\n"},
+		{name: "a lone carriage return", text: "a\rb", want: "a\rb"},
+		{name: "a carriage return at the end", text: "a\r", want: "a\r"},
+		{name: "a text without them", text: "ab", want: "ab"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			want := test.want
+			if runtime.GOOS != "windows" {
+				want = test.text
+			}
+			if got := TrimCRLF(test.text); got != want {
+				t.Errorf("TrimCRLF(%q) = %q, want %q", test.text, got, want)
+			}
+			got := TrimCRLF([]byte(test.text))
+			if string(got) != want {
+				t.Errorf("TrimCRLF(%q) = %q, want %q", test.text, got, want)
+			}
+		})
+	}
 }

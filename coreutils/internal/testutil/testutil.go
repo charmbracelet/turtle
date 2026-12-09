@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"runtime"
 	"testing"
 	"time"
 
@@ -32,6 +33,11 @@ type Case struct {
 	Want     string
 	WantErr  string
 	WantExit int
+
+	// WantWindows and WantExitWindows are what Windows expects instead,
+	// when its line ending differs.
+	WantWindows     string
+	WantExitWindows int
 
 	// WantFiles, WantMode and WantTime are the wanted contents, mode and
 	// modification time of files after the run, Present the files that must
@@ -71,6 +77,10 @@ func Run(t *testing.T, new coreutils.NewFunc, tests []Case) {
 func Once(t *testing.T, new coreutils.NewFunc, c Case) Result {
 	t.Helper()
 
+	want, wantErr, wantExit := c.Want, c.WantErr, c.WantExit
+	if runtime.GOOS == "windows" && (c.WantWindows != "" || c.WantExitWindows != 0) {
+		want, wantErr, wantExit = c.WantWindows, "", c.WantExitWindows
+	}
 	stdout := &bytes.Buffer{}
 	stderr := &bytes.Buffer{}
 	rt := &coreutils.Runtime{
@@ -90,14 +100,14 @@ func Once(t *testing.T, new coreutils.NewFunc, c Case) Result {
 	err := new(rt).Run(t.Context(), c.Args...)
 	code := ExitCode(t, err)
 
-	if code != c.WantExit {
-		t.Errorf("Run() exit code = %d, want %d (error = %v)", code, c.WantExit, err)
+	if code != wantExit {
+		t.Errorf("Run() exit code = %d, want %d (error = %v)", code, wantExit, err)
 	}
-	if got := stdout.String(); got != c.Want {
-		t.Errorf("Run() stdout = %q, want %q", got, c.Want)
+	if got := stdout.String(); got != want {
+		t.Errorf("Run() stdout = %q, want %q", got, want)
 	}
-	if got := stderr.String(); got != c.WantErr {
-		t.Errorf("Run() stderr = %q, want %q", got, c.WantErr)
+	if got := stderr.String(); got != wantErr {
+		t.Errorf("Run() stderr = %q, want %q", got, wantErr)
 	}
 
 	assertFiles(t, rt, c)
