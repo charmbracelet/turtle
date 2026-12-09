@@ -1,5 +1,5 @@
-charm.land/turtle/coreutils v0.2.1 h1:yDQSUPweTsQny0KnlYcgRwXdqIlUhErnxxeIxMDvelc=
-charm.land/turtle/coreutils v0.2.1/go.mod h1:ZVaLgT+X7laeI7YH1yicVQyZqsNxlp6sUi0Hx6+bpv4=
+charm.land/turtle/coreutils v0.3.1 h1:2xqvvkYZ+ZMy+d6EsDqIbmqVjoZDL4Reko+brUYoF/o=
+charm.land/turtle/coreutils v0.3.1/go.mod h1:G+4IzveFiy9KZ+9ZtS+ct7b8+74FGen7aJYSRKSYG40=
 charm.land/turtle/fsx v0.1.0 h1:aLfJDb+DHetjp/mavgQpSAaMEorEIqxQFSXHyXmCdEk=
 charm.land/turtle/fsx v0.1.0/go.mod h1:Z+4npHHcle4TAFLmNSvZi7p17/aJp4fK6NHyIuYhfm4=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
