@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -573,4 +575,85 @@ func TestRunContext(t *testing.T) {
 
 func TestHelpVersion(t *testing.T) {
 	testutil.HelpVersion(t, New, "cat", usage)
+}
+
+func TestRunOutputIsInput(t *testing.T) {
+	t.Run("system file opened for append", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "f")
+		if err := os.WriteFile(path, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Close()
+
+		stderr := new(bytes.Buffer)
+		rt := &coreutils.Runtime{Stdout: out, Stderr: stderr, FS: fsx.SystemFS(dir)}
+		err = New(rt).Run(t.Context(), "f")
+		if code := testutil.ExitCode(t, err); code != 1 {
+			t.Errorf("Run() exit code = %d, want 1 (error = %v)", code, err)
+		}
+		if got, want := stderr.String(), "cat: f: input file is output file\n"; got != want {
+			t.Errorf("Run() stderr = %q, want %q", got, want)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != "x\n" {
+			t.Errorf("f = %q, %v, want %q", got, err, "x\n")
+		}
+	})
+
+	t.Run("system file written from its start", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "f")
+		if err := os.WriteFile(path, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Like "cat f 1<> f", which GNU cat copies over itself, but turtle
+		// refuses, as DEVIATIONS.md records.
+		out, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Close()
+
+		stderr := new(bytes.Buffer)
+		rt := &coreutils.Runtime{Stdout: out, Stderr: stderr, FS: fsx.SystemFS(dir)}
+		err = New(rt).Run(t.Context(), "f")
+		if code := testutil.ExitCode(t, err); code != 1 {
+			t.Errorf("Run() exit code = %d, want 1 (error = %v)", code, err)
+		}
+		if got, want := stderr.String(), "cat: f: input file is output file\n"; got != want {
+			t.Errorf("Run() stderr = %q, want %q", got, want)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != "x\n" {
+			t.Errorf("f = %q, %v, want %q", got, err, "x\n")
+		}
+	})
+
+	t.Run("memory file opened for append", func(t *testing.T) {
+		mfs := fsx.MemoryFS{
+			"f": {Data: []byte("x\n")},
+			"a": {Data: []byte("alpha\n")},
+		}
+		out, err := mfs.OpenFile("f", os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Close()
+
+		stderr := new(bytes.Buffer)
+		rt := &coreutils.Runtime{Stdout: out, Stderr: stderr, FS: mfs}
+		err = New(rt).Run(t.Context(), "f", "a")
+		if code := testutil.ExitCode(t, err); code != 1 {
+			t.Errorf("Run() exit code = %d, want 1 (error = %v)", code, err)
+		}
+		if got, want := stderr.String(), "cat: f: input file is output file\n"; got != want {
+			t.Errorf("Run() stderr = %q, want %q", got, want)
+		}
+		if got, err := fs.ReadFile(mfs, "f"); err != nil || string(got) != "x\nalpha\n" {
+			t.Errorf("f = %q, %v, want %q", got, err, "x\nalpha\n")
+		}
+	})
 }
