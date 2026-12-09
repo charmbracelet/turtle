@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"charm.land/turtle/coreutils"
+	"charm.land/turtle/coreutils/internal/testutil"
 	"charm.land/turtle/fsx"
 )
 
@@ -680,29 +681,13 @@ func TestRunInvalidUsage(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			runTest(t, struct {
-				name     string
-				args     []string
-				stdin    io.Reader
-				files    fsx.MemoryFS
-				want     string
-				wantErr  string
-				wantCode int
-			}{name: test.name, args: test.args, wantErr: test.wantErr, wantCode: 2})
+			runTest(t, runTestArgs{name: test.name, args: test.args, wantErr: test.wantErr, wantCode: 2})
 		})
 	}
 }
 
 func TestRunMissingFile(t *testing.T) {
-	runTest(t, struct {
-		name     string
-		args     []string
-		stdin    io.Reader
-		files    fsx.MemoryFS
-		want     string
-		wantErr  string
-		wantCode int
-	}{
+	runTest(t, runTestArgs{
 		name:     "missing file exits with two",
 		args:     []string{"foo", "missing"},
 		wantErr:  "grep: missing: file does not exist\n",
@@ -750,6 +735,85 @@ func TestHelpVersion(t *testing.T) {
 	})
 }
 
+// TestRunCRLF checks how a carriage return before the newline is taken,
+// which Windows treats as part of the line ending and the other platforms
+// as an ordinary character of the line.
+func TestRunCRLF(t *testing.T) {
+	tests := []testutil.Case{
+		{
+			Name:        "whole line with -x",
+			Args:        []string{"-x", "foo"},
+			Stdin:       bytes.NewBufferString("foo\r\nbar\r\n"),
+			WantExit:    1,
+			WantWindows: "foo\n",
+		},
+		{
+			Name:        "output drops the carriage return",
+			Args:        []string{"foo"},
+			Stdin:       bytes.NewBufferString("foo\r\n"),
+			Want:        "foo\r\n",
+			WantWindows: "foo\n",
+		},
+		{
+			Name:        "line numbers",
+			Args:        []string{"-n", "b"},
+			Stdin:       bytes.NewBufferString("a\r\nb\r\n"),
+			Want:        "2:b\r\n",
+			WantWindows: "2:b\n",
+		},
+		{
+			Name:        "byte offsets count the carriage return",
+			Args:        []string{"-b", "b"},
+			Stdin:       bytes.NewBufferString("a\r\nb\r\n"),
+			Want:        "3:b\r\n",
+			WantWindows: "3:b\n",
+		},
+		{
+			Name:            "only matching",
+			Args:            []string{"-o", "a.$"},
+			Stdin:           bytes.NewBufferString("a\r\n"),
+			Want:            "a\r\n",
+			WantExitWindows: 1,
+		},
+		{
+			Name:        "carriage return inside the line is kept",
+			Args:        []string{"-F", "a\rb"},
+			Stdin:       bytes.NewBufferString("a\rb\r\n"),
+			Want:        "a\rb\r\n",
+			WantWindows: "a\rb\n",
+		},
+		{
+			Name:     "last line without newline keeps the carriage return",
+			Args:     []string{"-x", "foo"},
+			Stdin:    bytes.NewBufferString("foo\r"),
+			WantExit: 1,
+		},
+		{
+			Name:     "null delimiter keeps the carriage return",
+			Args:     []string{"-z", "-x", "foo"},
+			Stdin:    bytes.NewBufferString("foo\r\x00"),
+			WantExit: 1,
+		},
+		{
+			Name:        "patterns from a file",
+			Args:        []string{"-f", "pats"},
+			Stdin:       bytes.NewBufferString("foo\n"),
+			FS:          fsx.MemoryFS{"pats": {Data: []byte("foo\r\n")}},
+			WantExit:    1,
+			WantWindows: "foo\n",
+		},
+		{
+			Name:            "selectors from a file",
+			Args:            []string{"-r", "--exclude-from=ex", "foo", "."},
+			FS:              fsx.MemoryFS{"a": {Data: []byte("foo\n")}, "ex": {Data: []byte("a\r\n")}},
+			Want:            "./a:foo\n",
+			WantExit:        0,
+			WantExitWindows: 1,
+		},
+	}
+	testutil.Run(t, New, tests)
+}
+
 func TestSplitPatterns(t *testing.T) {
 	tests := []struct {
 		list string
@@ -786,8 +850,8 @@ func runTest(t *testing.T, test runTestArgs) {
 	t.Helper()
 	stdout := new(bytes.Buffer)
 	stderr := new(bytes.Buffer)
-	runtime := &coreutils.Runtime{Stdin: test.stdin, Stdout: stdout, Stderr: stderr, FS: test.files}
-	err := New(runtime).Run(t.Context(), test.args...)
+	rt := &coreutils.Runtime{Stdin: test.stdin, Stdout: stdout, Stderr: stderr, FS: test.files}
+	err := New(rt).Run(t.Context(), test.args...)
 	code := 0
 	if exitErr, ok := errors.AsType[*coreutils.ExitError](err); ok {
 		code = exitErr.Code
