@@ -1,5 +1,12 @@
 # Deviations
 
+### cat
+
+* Refuses to copy a file onto itself whenever the input's read position is
+  behind the output's end, where GNU also allows the copy when the output
+  doesn't append and its write position hasn't passed the read position, as
+  in `cat f 1<> f`.
+
 ### chgrp
 
 * Reports the changed and retained groups by their numeric identifiers in
