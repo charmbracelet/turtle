@@ -152,7 +152,7 @@ func (s *searcher) line(data []byte, num, off int64) {
 	if s.maxed {
 		// Only the trailing context of the last selected line is written.
 		if s.w.trailing() {
-			s.w.line(false, num, off, data, nil)
+			s.w.line(false, num, off, data, s.lineMatches(data, false))
 		} else {
 			s.done = true
 		}
@@ -192,11 +192,7 @@ func (s *searcher) line(data []byte, num, off int64) {
 				}
 			}
 		} else {
-			var matches [][]int
-			if s.col != nil {
-				matches = s.m.find(data)
-			}
-			s.w.line(selected, num, off, data, matches)
+			s.w.line(selected, num, off, data, s.lineMatches(data, selected))
 		}
 	}
 	if s.opts.maxCount >= 0 && s.count >= s.opts.maxCount {
@@ -207,6 +203,19 @@ func (s *searcher) line(data []byte, num, off int64) {
 			s.done = true
 		}
 	}
+}
+
+// lineMatches returns where the patterns match a line, when its matches are
+// colored. Only the lines that match the patterns have any: the selected
+// ones, or the context ones with -v.
+func (s *searcher) lineMatches(data []byte, selected bool) [][]int {
+	if s.col == nil {
+		return nil
+	}
+	if selected == s.opts.invert {
+		return nil
+	}
+	return s.m.find(data)
 }
 
 // binaryLine processes one line of an input which null bytes made binary.

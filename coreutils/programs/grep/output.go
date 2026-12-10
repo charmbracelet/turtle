@@ -27,9 +27,10 @@ type filePrinter struct {
 
 // futureLine is a line held as leading context.
 type futureLine struct {
-	num  int64
-	off  int64
-	data []byte
+	num     int64
+	off     int64
+	data    []byte
+	matches [][]int
 }
 
 // newFilePrinter returns the printer of one input.
@@ -83,7 +84,7 @@ func (w *filePrinter) line(selected bool, num, off int64, data []byte, matches [
 	if selected {
 		for _, held := range w.pending {
 			if held.num > w.printed {
-				w.write(false, held.num, held.off, held.data, nil)
+				w.write(false, held.num, held.off, held.data, held.matches)
 			}
 		}
 		w.pending = w.pending[:0]
@@ -92,7 +93,7 @@ func (w *filePrinter) line(selected bool, num, off int64, data []byte, matches [
 		return
 	}
 	// A non-selected line: hold it as leading context.
-	w.pending = append(w.pending, futureLine{num: num, off: off, data: data})
+	w.pending = append(w.pending, futureLine{num: num, off: off, data: data, matches: matches})
 	if int64(len(w.pending)) > w.opts.before {
 		w.pending = w.pending[1:]
 	}

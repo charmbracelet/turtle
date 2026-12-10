@@ -812,6 +812,25 @@ func TestRunColor(t *testing.T) {
 				"\x1b[01;31m\x1b[Kfoo\x1b[m\x1b[K" + "\n",
 		},
 		{
+			name:  "matches of inverted leading context",
+			args:  []string{"--color=always", "-v", "-B", "1", "foo"},
+			stdin: bytes.NewBufferString("foo\nbar\n"),
+			want:  "\x1b[01;31m\x1b[Kfoo\x1b[m\x1b[K\nbar\n",
+		},
+		{
+			name:  "matches of inverted context after the max count",
+			args:  []string{"--color=always", "-v", "-m", "1", "-A", "1", "foo"},
+			stdin: bytes.NewBufferString("bar\nfoo\n"),
+			want:  "bar\n\x1b[01;31m\x1b[Kfoo\x1b[m\x1b[K\n",
+		},
+		{
+			name:    "matches of inverted context take the context color",
+			args:    []string{"--color=always", "-v", "-B", "1", "foo"},
+			stdin:   bytes.NewBufferString("foo\nbar\n"),
+			environ: []string{"GREP_COLORS=ms=01:mc=04"},
+			want:    "\x1b[04m\x1b[Kfoo\x1b[m\x1b[K\nbar\n",
+		},
+		{
 			name:    "grep colors from the environment",
 			args:    []string{"--color=always", "foo"},
 			stdin:   bytes.NewBufferString("foo\n"),
