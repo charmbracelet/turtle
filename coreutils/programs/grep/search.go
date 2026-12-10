@@ -42,8 +42,9 @@ func (e *accessError) Error() string { return e.err.Error() }
 func (e *accessError) Unwrap() error { return e.err }
 
 // searchFile searches one input for matching lines, writing the output the
-// options ask for, and reports whether any line was selected.
-func (p *Prog) searchFile(ctx context.Context, m *matcher, in searchInput, opts options, multiple bool, col *colors) (matched bool, err error) {
+// options ask for, and reports whether any line was selected. wrote tells
+// whether an input already wrote a line, and is set once this one does.
+func (p *Prog) searchFile(ctx context.Context, m *matcher, in searchInput, opts options, multiple bool, col *colors, wrote *bool) (matched bool, err error) {
 	r, err := p.openInput(ctx, in)
 	if err != nil {
 		return false, &accessError{err}
@@ -55,7 +56,7 @@ func (p *Prog) searchFile(ctx context.Context, m *matcher, in searchInput, opts 
 	}()
 	s := &searcher{
 		p: p, m: m, in: in, opts: opts, col: col,
-		w: newFilePrinter(p, in, opts, in.label(opts), multiple, col),
+		w: newFilePrinter(p, in, opts, in.label(opts), multiple, col, wrote),
 	}
 	if opts.maxCount == 0 {
 		// No line is ever selected, but the output is still finalized.

@@ -27,14 +27,14 @@ func (p *Prog) runRecursive(ctx context.Context, m *matcher, opts options, files
 	if opts.filename == 0 && len(files) > 1 {
 		multiple = true
 	}
-	var selected, failed bool
+	var selected, failed, wrote bool
 	for _, name := range files {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if name == "-" {
 			// The standard input is searched as it is, without recursing.
-			matched, err := p.searchFile(ctx, m, searchInput{name: name, stdin: true}, opts, multiple, col)
+			matched, err := p.searchFile(ctx, m, searchInput{name: name, stdin: true}, opts, multiple, col, &wrote)
 			if err != nil {
 				if ctx.Err() != nil {
 					return err
@@ -48,7 +48,7 @@ func (p *Prog) runRecursive(ctx context.Context, m *matcher, opts options, files
 		if !multiple && opts.filename == 0 {
 			multiple = p.isDirOperand(opts, name)
 		}
-		err := p.walkOperand(ctx, m, opts, name, implicit, multiple, col, &selected, &failed)
+		err := p.walkOperand(ctx, m, opts, name, implicit, multiple, col, &selected, &failed, &wrote)
 		if errors.Is(err, errQuit) {
 			return nil
 		}
@@ -65,7 +65,7 @@ func (p *Prog) runRecursive(ctx context.Context, m *matcher, opts options, files
 // walkOperand searches one starting point and the files below it. When
 // the starting point is the implicit working directory, the names of the
 // files below it are given without its "./" prefix.
-func (p *Prog) walkOperand(ctx context.Context, m *matcher, opts options, name string, implicit, multiple bool, col *colors, selected, failed *bool) error {
+func (p *Prog) walkOperand(ctx context.Context, m *matcher, opts options, name string, implicit, multiple bool, col *colors, selected, failed, wrote *bool) error {
 	trim := func(name string) string {
 		if implicit {
 			return strings.TrimPrefix(name, "./")
@@ -104,7 +104,7 @@ func (p *Prog) walkOperand(ctx context.Context, m *matcher, opts options, name s
 			return true, nil
 		}
 		name = trim(name)
-		matched, err := p.searchFile(ctx, m, searchInput{name: name, fsName: fsName}, opts, multiple, col)
+		matched, err := p.searchFile(ctx, m, searchInput{name: name, fsName: fsName}, opts, multiple, col, wrote)
 		if err != nil {
 			if ctx.Err() != nil {
 				return false, err

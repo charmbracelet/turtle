@@ -18,6 +18,7 @@ type filePrinter struct {
 
 	err      error        // the first write error
 	wrote    bool         // whether any line was written
+	runWrote *bool        // whether any line of any input was written
 	printed  int64        // number of the last line written
 	pending  []futureLine // the leading context candidates
 	after    int64        // trailing context lines still to be written
@@ -32,12 +33,12 @@ type futureLine struct {
 }
 
 // newFilePrinter returns the printer of one input.
-func newFilePrinter(p *Prog, in searchInput, opts options, label string, multiple bool, col *colors) *filePrinter {
+func newFilePrinter(p *Prog, in searchInput, opts options, label string, multiple bool, col *colors, runWrote *bool) *filePrinter {
 	eol := "\n"
 	if opts.nullData {
 		eol = "\x00"
 	}
-	w := &filePrinter{p: p, opts: opts, eol: eol, multi: multiple, label: label, col: col}
+	w := &filePrinter{p: p, opts: opts, eol: eol, multi: multiple, label: label, col: col, runWrote: runWrote}
 	if opts.initialTab {
 		// The line numbers and the byte offsets are padded so the lines of
 		// an input all start at the same column, like GNU grep does with
@@ -112,12 +113,15 @@ func (w *filePrinter) match(num, off int64, data []byte) {
 }
 
 // write writes one output line, with the separator between groups of
-// non-adjacent lines the context options ask for.
+// non-adjacent lines the context options ask for. Lines of different
+// inputs are never adjacent.
 func (w *filePrinter) write(selected bool, num, off int64, data []byte, matches [][]int) {
-	if w.wrote && num != w.printed+1 {
+	adjacent := w.wrote && num == w.printed+1
+	if *w.runWrote && !adjacent {
 		w.separator()
 	}
 	w.wrote = true
+	*w.runWrote = true
 	w.printed = num
 	var b strings.Builder
 	w.prefix(&b, selected, num, off, len(data))
