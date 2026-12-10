@@ -151,9 +151,10 @@ type searcher struct {
 func (s *searcher) line(data []byte, num, off int64) {
 	if s.maxed {
 		// Only the trailing context of the last selected line is written.
-		if s.w.trailing() {
-			s.w.line(false, num, off, data)
-		} else {
+		// The input is left as soon as it is, since the next line may be
+		// slow to come from a pipe.
+		s.w.line(false, num, off, data)
+		if !s.w.trailing() {
 			s.done = true
 		}
 		return

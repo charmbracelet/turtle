@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"testing"
+	"testing/iotest"
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/fsx"
@@ -241,6 +242,11 @@ func TestRunFileSelection(t *testing.T) {
 }
 
 func TestRunOptionM(t *testing.T) {
+	// pipe serves the input, then fails any read past it, as a pipe that
+	// sends the rest later would block it.
+	pipe := func(input string) io.Reader {
+		return io.MultiReader(bytes.NewBufferString(input), iotest.ErrReader(errors.New("read past the input")))
+	}
 	tests := []runTestArgs{
 		{
 			name:  "stops after the count",
@@ -271,6 +277,18 @@ func TestRunOptionM(t *testing.T) {
 			args:  []string{"-m", "1", "-A", "1", "foo"},
 			stdin: bytes.NewBufferString("foo\nbar\nbaz\n"),
 			want:  "foo\nbar\n",
+		},
+		{
+			name:  "reading stops after the trailing context",
+			args:  []string{"-m", "1", "-A", "1", "foo"},
+			stdin: pipe("foo\nbar\n"),
+			want:  "foo\nbar\n",
+		},
+		{
+			name:  "reading stops after the trailing context with -o",
+			args:  []string{"-m", "1", "-o", "-A", "1", "foo"},
+			stdin: pipe("foo\nbar\n"),
+			want:  "foo\n",
 		},
 		{
 			name:     "invalid count",
