@@ -92,6 +92,10 @@ func (w *filePrinter) line(selected bool, num, off int64, data []byte) {
 		w.after = w.opts.after
 		return
 	}
+	if w.opts.before == 0 {
+		// Holding a line only to drop it would allocate for every line.
+		return
+	}
 	// A non-selected line: hold it as leading context.
 	w.pending = append(w.pending, futureLine{num: num, off: off, data: data})
 	if int64(len(w.pending)) > w.opts.before {
