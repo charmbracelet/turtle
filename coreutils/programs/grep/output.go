@@ -10,6 +10,7 @@ import (
 // context lines and the colors the options ask for.
 type filePrinter struct {
 	p     *Prog
+	m     *matcher
 	opts  options
 	eol   string // how an output line ends
 	multi bool   // whether the name of the input prefixes the lines
@@ -27,19 +28,18 @@ type filePrinter struct {
 
 // futureLine is a line held as leading context.
 type futureLine struct {
-	num     int64
-	off     int64
-	data    []byte
-	matches [][]int
+	num  int64
+	off  int64
+	data []byte
 }
 
 // newFilePrinter returns the printer of one input.
-func newFilePrinter(p *Prog, in searchInput, opts options, label string, multiple bool, col *colors, runWrote *bool) *filePrinter {
+func newFilePrinter(p *Prog, m *matcher, in searchInput, opts options, multiple bool, col *colors, runWrote *bool) *filePrinter {
 	eol := "\n"
 	if opts.nullData {
 		eol = "\x00"
 	}
-	w := &filePrinter{p: p, opts: opts, eol: eol, multi: multiple, label: label, col: col, runWrote: runWrote}
+	w := &filePrinter{p: p, m: m, opts: opts, eol: eol, multi: multiple, label: in.label(opts), col: col, runWrote: runWrote}
 	if opts.initialTab {
 		// The line numbers and the byte offsets are padded so the lines of
 		// an input all start at the same column, like GNU grep does with
@@ -62,10 +62,10 @@ func newFilePrinter(p *Prog, in searchInput, opts options, label string, multipl
 
 // line writes one line of the input, as selected or as context, with the
 // leading and trailing context the options ask for.
-func (w *filePrinter) line(selected bool, num, off int64, data []byte, matches [][]int) {
+func (w *filePrinter) line(selected bool, num, off int64, data []byte) {
 	if !w.opts.context() {
 		if selected {
-			w.write(selected, num, off, data, matches)
+			w.write(selected, num, off, data)
 		}
 		return
 	}
@@ -73,7 +73,7 @@ func (w *filePrinter) line(selected bool, num, off int64, data []byte, matches [
 		// Trailing context is being written: a selected line joins the
 		// group and arms it again.
 		w.pending = w.pending[:0]
-		w.write(selected, num, off, data, matches)
+		w.write(selected, num, off, data)
 		if selected {
 			w.after = w.opts.after
 		} else {
@@ -84,16 +84,16 @@ func (w *filePrinter) line(selected bool, num, off int64, data []byte, matches [
 	if selected {
 		for _, held := range w.pending {
 			if held.num > w.printed {
-				w.write(false, held.num, held.off, held.data, held.matches)
+				w.write(false, held.num, held.off, held.data)
 			}
 		}
 		w.pending = w.pending[:0]
-		w.write(true, num, off, data, matches)
+		w.write(true, num, off, data)
 		w.after = w.opts.after
 		return
 	}
 	// A non-selected line: hold it as leading context.
-	w.pending = append(w.pending, futureLine{num: num, off: off, data: data, matches: matches})
+	w.pending = append(w.pending, futureLine{num: num, off: off, data: data})
 	if int64(len(w.pending)) > w.opts.before {
 		w.pending = w.pending[1:]
 	}
@@ -116,7 +116,7 @@ func (w *filePrinter) match(selected bool, num, off int64, data []byte) {
 // write writes one output line, with the separator between groups of
 // non-adjacent lines the context options ask for. Lines of different
 // inputs are never adjacent.
-func (w *filePrinter) write(selected bool, num, off int64, data []byte, matches [][]int) {
+func (w *filePrinter) write(selected bool, num, off int64, data []byte) {
 	adjacent := w.wrote && num == w.printed+1
 	if *w.runWrote && !adjacent {
 		w.separator()
@@ -124,6 +124,7 @@ func (w *filePrinter) write(selected bool, num, off int64, data []byte, matches 
 	w.wrote = true
 	*w.runWrote = true
 	w.printed = num
+	matches := w.matches(selected, data)
 	if w.opts.onlyMatching {
 		for _, loc := range matches {
 			w.match(selected, num, off+int64(loc[0]), data[loc[0]:loc[1]])
@@ -135,6 +136,20 @@ func (w *filePrinter) write(selected bool, num, off int64, data []byte, matches 
 	w.content(&b, selected, data, matches)
 	b.WriteString(w.eol)
 	w.print(b.String())
+}
+
+// matches returns where the patterns match a line being written, when its
+// matches are colored or written alone with -o. Only the lines that match
+// the patterns have any: the selected ones, or the context ones with -v.
+// They're found only once a line is written, since most lines never are.
+func (w *filePrinter) matches(selected bool, data []byte) [][]int {
+	if w.col == nil && !w.opts.onlyMatching {
+		return nil
+	}
+	if selected == w.opts.invert {
+		return nil
+	}
+	return w.m.find(data)
 }
 
 // prefix writes the fields that prefix an output line: the file name, the
