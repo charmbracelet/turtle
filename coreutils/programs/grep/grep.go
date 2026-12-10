@@ -71,6 +71,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 func (p *Prog) runInputs(ctx context.Context, m *matcher, opts options, files []string, col *colors) (selected, failed bool, err error) {
 	inputs := input.List(files)
 	multiple := opts.filename == 1 || opts.filename == 0 && len(inputs) > 1
+	var wrote bool
 	for _, in := range inputs {
 		if err := ctx.Err(); err != nil {
 			return selected, failed, err
@@ -82,7 +83,7 @@ func (p *Prog) runInputs(ctx context.Context, m *matcher, opts options, files []
 		if !in.Stdin {
 			si.fsName = slashPath(p, in.Name)
 		}
-		matched, err := p.searchFile(ctx, m, si, opts, multiple, col)
+		matched, err := p.searchFile(ctx, m, si, opts, multiple, col, &wrote)
 		if err != nil {
 			if ctx.Err() != nil {
 				return selected, failed, err

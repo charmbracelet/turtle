@@ -518,7 +518,48 @@ func TestRunContext(t *testing.T) {
 			name:  "context with the file name",
 			args:  []string{"-C", "1", "foo", "a", "b"},
 			files: fsx.MemoryFS{"a": {Data: []byte("x\nfoo\ny\n")}, "b": {Data: []byte("foo\n")}},
+			want:  "a-x\na:foo\na-y\n--\nb:foo\n",
+		},
+		{
+			name:  "separator between inputs whose line numbers follow",
+			args:  []string{"-B", "1", "foo", "a", "b"},
+			files: fsx.MemoryFS{"a": {Data: []byte("foo\n")}, "b": {Data: []byte("x\ny\nfoo\n")}},
+			want:  "a:foo\n--\nb-y\nb:foo\n",
+		},
+		{
+			name: "no separator for inputs without output",
+			args: []string{"-C", "1", "foo", "c", "a", "c", "b"},
+			files: fsx.MemoryFS{
+				"a": {Data: []byte("x\nfoo\ny\n")},
+				"b": {Data: []byte("foo\n")},
+				"c": {Data: []byte("bar\n")},
+			},
+			want: "a-x\na:foo\na-y\n--\nb:foo\n",
+		},
+		{
+			name:  "group separator between inputs",
+			args:  []string{"-C", "1", "--group-separator=::", "foo", "a", "b"},
+			files: fsx.MemoryFS{"a": {Data: []byte("x\nfoo\ny\n")}, "b": {Data: []byte("foo\n")}},
+			want:  "a-x\na:foo\na-y\n::\nb:foo\n",
+		},
+		{
+			name:  "no group separator between inputs",
+			args:  []string{"-C", "1", "--no-group-separator", "foo", "a", "b"},
+			files: fsx.MemoryFS{"a": {Data: []byte("x\nfoo\ny\n")}, "b": {Data: []byte("foo\n")}},
 			want:  "a-x\na:foo\na-y\nb:foo\n",
+		},
+		{
+			name:  "separator between recursed files",
+			args:  []string{"-r", "-A", "1", "foo", "dir"},
+			files: fsx.MemoryFS{"dir/a": {Data: []byte("foo\nz\n")}, "dir/b": {Data: []byte("z\nfoo\n")}},
+			want:  "dir/a:foo\ndir/a-z\n--\ndir/b:foo\n",
+		},
+		{
+			name:  "separator between the standard input and a file",
+			args:  []string{"-A", "1", "foo", "-", "b"},
+			stdin: bytes.NewBufferString("foo\nz\n"),
+			files: fsx.MemoryFS{"b": {Data: []byte("foo\n")}},
+			want:  "(standard input):foo\n(standard input)-z\n--\nb:foo\n",
 		},
 		{
 			name:     "invalid context",
