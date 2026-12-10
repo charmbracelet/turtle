@@ -336,6 +336,22 @@ func TestRunOptionO(t *testing.T) {
 			want:  "foo\n",
 		},
 		{
+			name:  "empty matches are left out",
+			args:  []string{"-o", "^$"},
+			stdin: bytes.NewBufferString("a\n\nb\n"),
+		},
+		{
+			name:  "empty matches of inverted context are left out",
+			args:  []string{"-n", "-o", "-v", "-C", "1", "^$"},
+			stdin: bytes.NewBufferString("a\n\nb\n"),
+		},
+		{
+			name:  "lines of empty matches still form groups",
+			args:  []string{"-o", "-A", "0", "^$"},
+			stdin: bytes.NewBufferString("a\n\nb\n\nc\n"),
+			want:  "--\n",
+		},
+		{
 			name:  "groups are still separated",
 			args:  []string{"-n", "-o", "-A", "0", "foo"},
 			stdin: bytes.NewBufferString("foo\nbar\nfoo x foo\n"),

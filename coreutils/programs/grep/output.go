@@ -127,6 +127,11 @@ func (w *filePrinter) write(selected bool, num, off int64, data []byte) {
 	matches := w.matches(selected, data)
 	if w.opts.onlyMatching {
 		for _, loc := range matches {
+			if loc[0] == loc[1] {
+				// GNU grep writes no empty match, though its line still
+				// joins a group.
+				continue
+			}
 			w.match(selected, num, off+int64(loc[0]), data[loc[0]:loc[1]])
 		}
 		return
