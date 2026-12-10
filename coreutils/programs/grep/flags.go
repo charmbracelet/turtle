@@ -193,7 +193,7 @@ func parseFlags(args []string) (options, []string, error) {
 			if err != nil {
 				return err
 			}
-			opts.after = n
+			opts.after, opts.contextGiven = n, true
 		case 'a':
 			opts.binary = 'a'
 		case 'B':
@@ -201,7 +201,7 @@ func parseFlags(args []string) (options, []string, error) {
 			if err != nil {
 				return err
 			}
-			opts.before = n
+			opts.before, opts.contextGiven = n, true
 		case 'b':
 			opts.byteOffset = true
 		case 'C':
@@ -209,7 +209,7 @@ func parseFlags(args []string) (options, []string, error) {
 			if err != nil {
 				return err
 			}
-			opts.after, opts.before = n, n
+			opts.after, opts.before, opts.contextGiven = n, n, true
 		case 'c':
 			opts.output = 'c'
 		case 'D':
