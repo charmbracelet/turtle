@@ -56,7 +56,7 @@ func (p *Prog) searchFile(ctx context.Context, m *matcher, in searchInput, opts 
 	}()
 	s := &searcher{
 		p: p, m: m, in: in, opts: opts, col: col,
-		w: newFilePrinter(p, in, opts, in.label(opts), multiple, col, wrote),
+		w: newFilePrinter(p, m, in, opts, multiple, col, wrote),
 	}
 	if opts.maxCount == 0 {
 		// No line is ever selected, but the output is still finalized.
@@ -152,7 +152,7 @@ func (s *searcher) line(data []byte, num, off int64) {
 	if s.maxed {
 		// Only the trailing context of the last selected line is written.
 		if s.w.trailing() {
-			s.w.line(false, num, off, data, s.lineMatches(data, false))
+			s.w.line(false, num, off, data)
 		} else {
 			s.done = true
 		}
@@ -185,7 +185,7 @@ func (s *searcher) line(data []byte, num, off int64) {
 			s.done = true
 		}
 	default:
-		s.w.line(selected, num, off, data, s.lineMatches(data, selected))
+		s.w.line(selected, num, off, data)
 	}
 	if s.opts.maxCount >= 0 && s.count >= s.opts.maxCount {
 		// Stop after the selected lines the max count asks for, but write
@@ -195,19 +195,6 @@ func (s *searcher) line(data []byte, num, off int64) {
 			s.done = true
 		}
 	}
-}
-
-// lineMatches returns where the patterns match a line, when its matches are
-// colored or written alone with -o. Only the lines that match the patterns
-// have any: the selected ones, or the context ones with -v.
-func (s *searcher) lineMatches(data []byte, selected bool) [][]int {
-	if s.col == nil && !s.opts.onlyMatching {
-		return nil
-	}
-	if selected == s.opts.invert {
-		return nil
-	}
-	return s.m.find(data)
 }
 
 // binaryLine processes one line of an input which null bytes made binary.
