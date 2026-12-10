@@ -515,6 +515,36 @@ func TestRunContext(t *testing.T) {
 			want:  "five\n",
 		},
 		{
+			name:  "zero context separates groups",
+			args:  []string{"-E", "-A", "0", "one|three|four"},
+			stdin: bytes.NewBufferString(input),
+			want:  "one\n--\nthree\nfour\n",
+		},
+		{
+			name:  "old style zero context separates groups",
+			args:  []string{"-E", "-0", "one|three"},
+			stdin: bytes.NewBufferString(input),
+			want:  "one\n--\nthree\n",
+		},
+		{
+			name:  "inverted zero context separates groups",
+			args:  []string{"-v", "-E", "-B", "0", "two|three"},
+			stdin: bytes.NewBufferString(input),
+			want:  "one\n--\nfour\nfive\n",
+		},
+		{
+			name:  "no group separator with zero context",
+			args:  []string{"-E", "-A", "0", "--no-group-separator", "one|three"},
+			stdin: bytes.NewBufferString(input),
+			want:  "one\nthree\n",
+		},
+		{
+			name:  "zero context leaves the count alone",
+			args:  []string{"-E", "-c", "-A", "0", "one|three"},
+			stdin: bytes.NewBufferString(input),
+			want:  "2\n",
+		},
+		{
 			name:  "context with the file name",
 			args:  []string{"-C", "1", "foo", "a", "b"},
 			files: fsx.MemoryFS{"a": {Data: []byte("x\nfoo\ny\n")}, "b": {Data: []byte("foo\n")}},

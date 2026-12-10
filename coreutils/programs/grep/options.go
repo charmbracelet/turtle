@@ -37,10 +37,11 @@ type options struct {
 	nullName   bool // -Z
 	nullData   bool // -z
 
-	after      int64
-	before     int64
-	groupSep   string
-	groupSepNo bool // --no-group-separator
+	after        int64
+	before       int64
+	contextGiven bool // -A, -B or -C, even with zero lines
+	groupSep     string
+	groupSepNo   bool // --no-group-separator
 
 	// binary tells how a binary input is handled: 0, the default,
 	// suppresses its output; 'I' assumes no match; 'a' reads it as text.
@@ -71,9 +72,10 @@ type options struct {
 	patternFiles []string
 }
 
-// context reports whether any context option is in effect.
+// context reports whether any context option is in effect. One asking for
+// no lines still separates the groups of selected lines, as GNU grep does.
 func (o options) context() bool {
-	return o.output == 'o' && !o.onlyMatching && (o.after > 0 || o.before > 0)
+	return o.output == 'o' && !o.onlyMatching && o.contextGiven
 }
 
 // keep reports whether a file is searched, honoring the --include and
