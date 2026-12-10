@@ -7,6 +7,7 @@ import (
 
 	"charm.land/turtle/coreutils/internal/bre"
 	"charm.land/turtle/coreutils/internal/ere"
+	"charm.land/turtle/coreutils/internal/textutil"
 )
 
 // matcher reports whether a line is selected by the patterns, and where the
@@ -15,6 +16,7 @@ type matcher struct {
 	re     *regexp.Regexp // the patterns, as one alternation
 	invert bool
 	words  bool
+	pre    *prefilter // nil when every line must be matched
 }
 
 // newMatcher compiles the patterns as one alternation, as the options ask
@@ -58,7 +60,12 @@ func newMatcher(patterns []string, opts options) (*matcher, error) {
 	re.Longest()
 	// -w has no effect when -x is also given.
 	words := opts.words && !opts.whole
-	return &matcher{re: re, invert: opts.invert, words: words}, nil
+	m := &matcher{re: re, invert: opts.invert, words: words}
+	if !opts.invert {
+		// Inverted, the lines a prefilter skips are the selected ones.
+		m.pre = newPrefilter(body, textutil.Delim(opts.nullData))
+	}
+	return m, nil
 }
 
 // matches reports whether line is selected.

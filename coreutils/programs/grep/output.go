@@ -61,7 +61,8 @@ func newFilePrinter(p *Prog, m *matcher, in searchInput, opts options, multiple 
 }
 
 // line writes one line of the input, as selected or as context, with the
-// leading and trailing context the options ask for.
+// leading and trailing context the options ask for. The data of a line
+// held as leading context must stay unchanged until the next selected one.
 func (w *filePrinter) line(selected bool, num, off int64, data []byte) {
 	if !w.opts.context() {
 		if selected {
@@ -106,6 +107,15 @@ func (w *filePrinter) line(selected bool, num, off int64, data []byte) {
 // trailing reports whether trailing context lines are still to be written.
 func (w *filePrinter) trailing() bool {
 	return w.opts.context() && w.after > 0
+}
+
+// leading returns how many of the last lines not selected may still be
+// written, as the leading context of a selected line.
+func (w *filePrinter) leading() int64 {
+	if !w.opts.context() {
+		return 0
+	}
+	return w.opts.before
 }
 
 // match writes one matched part of a line, as the -o option asks for.

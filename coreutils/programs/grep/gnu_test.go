@@ -5,10 +5,12 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"strings"
 	"testing"
 	"testing/iotest"
 
 	"charm.land/turtle/coreutils"
+	"charm.land/turtle/coreutils/internal/testutil"
 	"charm.land/turtle/fsx"
 )
 
@@ -242,11 +244,6 @@ func TestRunFileSelection(t *testing.T) {
 }
 
 func TestRunOptionM(t *testing.T) {
-	// pipe serves the input, then fails any read past it, as a pipe that
-	// sends the rest later would block it.
-	pipe := func(input string) io.Reader {
-		return io.MultiReader(bytes.NewBufferString(input), iotest.ErrReader(errors.New("read past the input")))
-	}
 	tests := []runTestArgs{
 		{
 			name:  "stops after the count",
@@ -279,18 +276,6 @@ func TestRunOptionM(t *testing.T) {
 			want:  "foo\nbar\n",
 		},
 		{
-			name:  "reading stops after the trailing context",
-			args:  []string{"-m", "1", "-A", "1", "foo"},
-			stdin: pipe("foo\nbar\n"),
-			want:  "foo\nbar\n",
-		},
-		{
-			name:  "reading stops after the trailing context with -o",
-			args:  []string{"-m", "1", "-o", "-A", "1", "foo"},
-			stdin: pipe("foo\nbar\n"),
-			want:  "foo\n",
-		},
-		{
 			name:     "invalid count",
 			args:     []string{"-m", "x", "foo"},
 			wantErr:  "grep: invalid max count 'x'\nTry 'grep --help' for more information.\n",
@@ -300,6 +285,33 @@ func TestRunOptionM(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			runTest(t, test)
+		})
+	}
+}
+
+// TestRunOptionMLeavesInputUnread checks that -m stops reading once the
+// selected lines it asks for and their trailing context are written:
+// reading on would meet the error the input breaks with, as a pipe that
+// sends the rest later would block.
+func TestRunOptionMLeavesInputUnread(t *testing.T) {
+	tests := []struct {
+		name  string
+		args  []string
+		input string
+		want  string
+	}{
+		{name: "without context", args: []string{"-m1", "foo"}, input: "foo\nbar\nbaz\n", want: "foo\n"},
+		{name: "after the trailing context", args: []string{"-m1", "-A1", "foo"}, input: "foo\nbar\n", want: "foo\nbar\n"},
+		{name: "after the trailing context with -o", args: []string{"-m1", "-o", "-A1", "foo"}, input: "foo\nbar\n", want: "foo\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			for _, search := range searches {
+				t.Run(search.name, func(t *testing.T) {
+					stdin := io.MultiReader(strings.NewReader(test.input), iotest.ErrReader(errors.New("read past the input")))
+					testutil.Once(t, search.new, testutil.Case{Args: test.args, Stdin: stdin, Want: test.want})
+				})
+			}
 		})
 	}
 }
@@ -854,7 +866,7 @@ func TestRunColor(t *testing.T) {
 	tests := []struct {
 		name     string
 		args     []string
-		stdin    *bytes.Buffer
+		stdin    io.Reader
 		files    fsx.MemoryFS
 		environ  []string
 		want     string
@@ -1016,26 +1028,31 @@ func TestRunOtherGNUOptions(t *testing.T) {
 // standard error and its exit status.
 func runTestEnv(t *testing.T, args []string, stdin io.Reader, files fsx.MemoryFS, environ []string, want, wantErr string, wantCode int) {
 	t.Helper()
-	stdout := new(bytes.Buffer)
-	stderr := new(bytes.Buffer)
-	runtime := &coreutils.Runtime{
-		Stdin: stdin, Stdout: stdout, Stderr: stderr,
-		FS: files, Environ: func() []string { return environ },
-	}
-	err := New(runtime).Run(t.Context(), args...)
-	code := 0
-	if exitErr, ok := errors.AsType[*coreutils.ExitError](err); ok {
-		code = exitErr.Code
-	} else if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if code != wantCode {
-		t.Errorf("Run() exit code = %d, want %d", code, wantCode)
-	}
-	if got := stdout.String(); got != want {
-		t.Errorf("Run() stdout = %q, want %q", got, want)
-	}
-	if got := stderr.String(); got != wantErr {
-		t.Errorf("Run() stderr = %q, want %q", got, wantErr)
+	replay := replayable(t, stdin)
+	for _, search := range searches {
+		t.Run(search.name, func(t *testing.T) {
+			stdout := new(bytes.Buffer)
+			stderr := new(bytes.Buffer)
+			runtime := &coreutils.Runtime{
+				Stdin: replay(), Stdout: stdout, Stderr: stderr,
+				FS: files, Environ: func() []string { return environ },
+			}
+			err := search.new(runtime).Run(t.Context(), args...)
+			code := 0
+			if exitErr, ok := errors.AsType[*coreutils.ExitError](err); ok {
+				code = exitErr.Code
+			} else if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if code != wantCode {
+				t.Errorf("Run() exit code = %d, want %d", code, wantCode)
+			}
+			if got := stdout.String(); got != want {
+				t.Errorf("Run() stdout = %q, want %q", got, want)
+			}
+			if got := stderr.String(); got != wantErr {
+				t.Errorf("Run() stderr = %q, want %q", got, wantErr)
+			}
+		})
 	}
 }

@@ -62,12 +62,35 @@ func (p *Prog) searchFile(ctx context.Context, m *matcher, in searchInput, opts 
 		// No line is ever selected, but the output is still finalized.
 		s.done = true
 	}
+	var scanErr error
+	if m.pre != nil && !p.lineByLine {
+		scanErr = s.scanChunks(ctx, r)
+	} else {
+		scanErr = s.scanLines(ctx, r)
+	}
+	if scanErr != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return s.selected, &accessError{scanErr}
+	}
+	s.finish()
+	if s.w.err != nil {
+		return s.selected, s.w.err
+	}
+	return s.selected, nil
+}
+
+// scanLines searches the input one line at a time, running the patterns on
+// every line. It returns the error which ended the reading, besides the end
+// of the input.
+func (s *searcher) scanLines(ctx context.Context, r io.Reader) error {
 	reader := bufio.NewReader(r)
-	term := textutil.Delim(opts.nullData)
+	term := textutil.Delim(s.opts.nullData)
 	var offset int64
 	for !s.done {
 		if err := ctx.Err(); err != nil {
-			return false, err
+			return err
 		}
 		line, readErr := reader.ReadBytes(term)
 		if len(line) > 0 {
@@ -82,19 +105,12 @@ func (p *Prog) searchFile(ctx context.Context, m *matcher, in searchInput, opts 
 		}
 		if readErr != nil {
 			if errors.Is(readErr, io.EOF) {
-				break
+				return nil
 			}
-			if ctx.Err() != nil {
-				return false, ctx.Err()
-			}
-			return s.selected, &accessError{readErr}
+			return readErr
 		}
 	}
-	s.finish()
-	if s.w.err != nil {
-		return s.selected, s.w.err
-	}
-	return s.selected, nil
+	return nil
 }
 
 // inputSize returns the size of a regular input, which -T aligns its
@@ -159,7 +175,7 @@ func (s *searcher) line(data []byte, num, off int64) {
 		}
 		return
 	}
-	if !s.opts.nullData && s.opts.binary != 'a' && !s.binary && bytes.IndexByte(data, 0) >= 0 {
+	if s.makesBinary(data) {
 		s.binary = true
 	}
 	if s.binary {
@@ -196,6 +212,12 @@ func (s *searcher) line(data []byte, num, off int64) {
 			s.done = true
 		}
 	}
+}
+
+// makesBinary reports whether some lines make a text input binary: they
+// hold a null byte, which neither -z nor -a takes for text.
+func (s *searcher) makesBinary(lines []byte) bool {
+	return !s.opts.nullData && s.opts.binary != 'a' && !s.binary && bytes.IndexByte(lines, 0) >= 0
 }
 
 // binaryLine processes one line of an input which null bytes made binary.

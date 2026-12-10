@@ -708,6 +708,49 @@ func TestRunCancellation(t *testing.T) {
 	}
 }
 
+// TestRunCancellationWhileWriting checks that a search cancelled while it
+// writes a line stops before the next one, with the context error.
+func TestRunCancellationWhileWriting(t *testing.T) {
+	tests := []struct {
+		name  string
+		args  []string
+		stdin string
+	}{
+		{name: "selected lines", args: []string{"-m2", "foo"}, stdin: "foo 1\nfoo 2\n"},
+		{name: "skipped lines", args: []string{"foo"}, stdin: "foo 1\nbar\nfoo 2\n"},
+		{name: "context lines", args: []string{"-A1", "foo"}, stdin: "foo 1\nbar\nbaz\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			for _, search := range searches {
+				t.Run(search.name, func(t *testing.T) {
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					stdout := &cancellingWriter{cancel: cancel}
+					rt := &coreutils.Runtime{Stdin: strings.NewReader(test.stdin), Stdout: stdout, Stderr: io.Discard}
+					if err := search.new(rt).Run(ctx, test.args...); !errors.Is(err, context.Canceled) {
+						t.Errorf("Run() error = %v, want context.Canceled", err)
+					}
+					if got, want := stdout.String(), "foo 1\n"; got != want {
+						t.Errorf("Run() stdout = %q, want %q", got, want)
+					}
+				})
+			}
+		})
+	}
+}
+
+// cancellingWriter cancels a context as it is first written to.
+type cancellingWriter struct {
+	strings.Builder
+	cancel context.CancelFunc
+}
+
+func (w *cancellingWriter) Write(p []byte) (int, error) {
+	w.cancel()
+	return w.Builder.Write(p)
+}
+
 func TestHelpVersion(t *testing.T) {
 	t.Run("help", func(t *testing.T) {
 		stdout := new(bytes.Buffer)
@@ -811,7 +854,7 @@ func TestRunCRLF(t *testing.T) {
 			WantExitWindows: 1,
 		},
 	}
-	testutil.Run(t, New, tests)
+	runCases(t, tests)
 }
 
 func TestSplitPatterns(t *testing.T) {
@@ -848,23 +891,74 @@ type runTestArgs struct {
 
 func runTest(t *testing.T, test runTestArgs) {
 	t.Helper()
-	stdout := new(bytes.Buffer)
-	stderr := new(bytes.Buffer)
-	rt := &coreutils.Runtime{Stdin: test.stdin, Stdout: stdout, Stderr: stderr, FS: test.files}
-	err := New(rt).Run(t.Context(), test.args...)
-	code := 0
-	if exitErr, ok := errors.AsType[*coreutils.ExitError](err); ok {
-		code = exitErr.Code
-	} else if err != nil {
-		t.Fatalf("Run() error = %v", err)
+	stdin := replayable(t, test.stdin)
+	for _, search := range searches {
+		t.Run(search.name, func(t *testing.T) {
+			stdout := new(bytes.Buffer)
+			stderr := new(bytes.Buffer)
+			rt := &coreutils.Runtime{Stdin: stdin(), Stdout: stdout, Stderr: stderr, FS: test.files}
+			err := search.new(rt).Run(t.Context(), test.args...)
+			code := 0
+			if exitErr, ok := errors.AsType[*coreutils.ExitError](err); ok {
+				code = exitErr.Code
+			} else if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if code != test.wantCode {
+				t.Errorf("Run() exit code = %d, want %d", code, test.wantCode)
+			}
+			if got := stdout.String(); got != test.want {
+				t.Errorf("Run() stdout = %q, want %q", got, test.want)
+			}
+			if got := stderr.String(); got != test.wantErr {
+				t.Errorf("Run() stderr = %q, want %q", got, test.wantErr)
+			}
+		})
 	}
-	if code != test.wantCode {
-		t.Errorf("Run() exit code = %d, want %d", code, test.wantCode)
+}
+
+// searches are the ways to search an input, which must all agree: with the
+// prefilter, with it on a buffer small enough to cross its edges, and line
+// by line, as the patterns without a prefilter are.
+var searches = []struct {
+	name string
+	new  coreutils.NewFunc
+}{
+	{name: "prefiltered", new: New},
+	{name: "prefiltered small buffer", new: func(rt *coreutils.Runtime) coreutils.Program {
+		return &Prog{Runtime: rt, buf: make([]byte, 4)}
+	}},
+	{name: "line by line", new: func(rt *coreutils.Runtime) coreutils.Program {
+		return &Prog{Runtime: rt, lineByLine: true}
+	}},
+}
+
+// runCases runs every case through each search.
+func runCases(t *testing.T, tests []testutil.Case) {
+	t.Helper()
+	for _, test := range tests {
+		t.Run(test.Name, func(t *testing.T) {
+			stdin := replayable(t, test.Stdin)
+			for _, search := range searches {
+				t.Run(search.name, func(t *testing.T) {
+					test.Stdin = stdin()
+					testutil.Once(t, search.new, test)
+				})
+			}
+		})
 	}
-	if got := stdout.String(); got != test.want {
-		t.Errorf("Run() stdout = %q, want %q", got, test.want)
+}
+
+// replayable returns a function that gives a new reader of what r holds
+// each time, or nil when r is nil.
+func replayable(t *testing.T, r io.Reader) func() io.Reader {
+	t.Helper()
+	if r == nil {
+		return func() io.Reader { return nil }
 	}
-	if got := stderr.String(); got != test.wantErr {
-		t.Errorf("Run() stderr = %q, want %q", got, test.wantErr)
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("ReadAll() error = %v", err)
 	}
+	return func() io.Reader { return bytes.NewReader(data) }
 }
