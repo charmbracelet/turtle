@@ -105,10 +105,10 @@ func (w *filePrinter) trailing() bool {
 }
 
 // match writes one matched part of a line, as the -o option asks for.
-func (w *filePrinter) match(num, off int64, data []byte) {
+func (w *filePrinter) match(selected bool, num, off int64, data []byte) {
 	var b strings.Builder
-	w.prefix(&b, true, num, off, len(data))
-	b.WriteString(w.col.colorize(w.col.matchColor(true), string(data)))
+	w.prefix(&b, selected, num, off, len(data))
+	b.WriteString(w.col.colorize(w.col.matchColor(selected), string(data)))
 	b.WriteString(w.eol)
 	w.print(b.String())
 }
@@ -124,6 +124,12 @@ func (w *filePrinter) write(selected bool, num, off int64, data []byte, matches 
 	w.wrote = true
 	*w.runWrote = true
 	w.printed = num
+	if w.opts.onlyMatching {
+		for _, loc := range matches {
+			w.match(selected, num, off+int64(loc[0]), data[loc[0]:loc[1]])
+		}
+		return
+	}
 	var b strings.Builder
 	w.prefix(&b, selected, num, off, len(data))
 	w.content(&b, selected, data, matches)

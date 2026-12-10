@@ -330,10 +330,46 @@ func TestRunOptionO(t *testing.T) {
 			stdin: bytes.NewBufferString("foo\nbar\n"),
 		},
 		{
-			name:  "context options have no effect",
+			name:  "context lines are left out",
 			args:  []string{"-o", "-C", "1", "foo"},
-			stdin: bytes.NewBufferString("foo\n"),
+			stdin: bytes.NewBufferString("bar\nfoo\nbaz\n"),
 			want:  "foo\n",
+		},
+		{
+			name:  "groups are still separated",
+			args:  []string{"-n", "-o", "-A", "0", "foo"},
+			stdin: bytes.NewBufferString("foo\nbar\nfoo x foo\n"),
+			want:  "1:foo\n--\n3:foo\n3:foo\n",
+		},
+		{
+			name:  "context still merges groups",
+			args:  []string{"-o", "-C", "1", "foo"},
+			stdin: bytes.NewBufferString("foo\nbar\nfoo\n"),
+			want:  "foo\nfoo\n",
+		},
+		{
+			name:  "groups past the context are separated",
+			args:  []string{"-o", "-A", "1", "foo"},
+			stdin: bytes.NewBufferString("foo\nbar\nbaz\nfoo\n"),
+			want:  "foo\n--\nfoo\n",
+		},
+		{
+			name:  "groups of different inputs are separated",
+			args:  []string{"-o", "-A", "0", "foo", "a", "b"},
+			files: fsx.MemoryFS{"a": {Data: []byte("foo\n")}, "b": {Data: []byte("foo\n")}},
+			want:  "a:foo\n--\nb:foo\n",
+		},
+		{
+			name:  "matches of inverted context",
+			args:  []string{"-n", "-o", "-v", "-C", "1", "foo"},
+			stdin: bytes.NewBufferString("foo x foo\nbar\nfoo\n"),
+			want:  "1-foo\n1-foo\n3-foo\n",
+		},
+		{
+			name:  "only separators for inverted lines",
+			args:  []string{"-o", "-v", "-A", "0", "foo"},
+			stdin: bytes.NewBufferString("bar\nfoo\nbaz\n"),
+			want:  "--\n",
 		},
 		{
 			name:  "output lines use the input delimiters with -z",
@@ -829,6 +865,13 @@ func TestRunColor(t *testing.T) {
 			stdin:   bytes.NewBufferString("foo\nbar\n"),
 			environ: []string{"GREP_COLORS=ms=01:mc=04"},
 			want:    "\x1b[04m\x1b[Kfoo\x1b[m\x1b[K\nbar\n",
+		},
+		{
+			name:    "only matching parts of inverted context take the context color",
+			args:    []string{"--color=always", "-o", "-v", "-C", "1", "foo"},
+			stdin:   bytes.NewBufferString("foo\nbar\n"),
+			environ: []string{"GREP_COLORS=ms=01:mc=04"},
+			want:    "\x1b[04m\x1b[Kfoo\x1b[m\x1b[K\n",
 		},
 		{
 			name:    "grep colors from the environment",

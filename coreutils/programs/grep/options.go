@@ -73,9 +73,10 @@ type options struct {
 }
 
 // context reports whether any context option is in effect. One asking for
-// no lines still separates the groups of selected lines, as GNU grep does.
+// no lines still separates the groups of selected lines, as GNU grep does,
+// and so does -o, which leaves the context lines out but not the groups.
 func (o options) context() bool {
-	return o.output == 'o' && !o.onlyMatching && o.contextGiven
+	return o.output == 'o' && o.contextGiven
 }
 
 // keep reports whether a file is searched, honoring the --include and

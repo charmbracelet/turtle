@@ -185,15 +185,7 @@ func (s *searcher) line(data []byte, num, off int64) {
 			s.done = true
 		}
 	default:
-		if s.opts.onlyMatching {
-			if selected {
-				for _, loc := range s.m.find(data) {
-					s.w.match(num, off+int64(loc[0]), data[loc[0]:loc[1]])
-				}
-			}
-		} else {
-			s.w.line(selected, num, off, data, s.lineMatches(data, selected))
-		}
+		s.w.line(selected, num, off, data, s.lineMatches(data, selected))
 	}
 	if s.opts.maxCount >= 0 && s.count >= s.opts.maxCount {
 		// Stop after the selected lines the max count asks for, but write
@@ -206,10 +198,10 @@ func (s *searcher) line(data []byte, num, off int64) {
 }
 
 // lineMatches returns where the patterns match a line, when its matches are
-// colored. Only the lines that match the patterns have any: the selected
-// ones, or the context ones with -v.
+// colored or written alone with -o. Only the lines that match the patterns
+// have any: the selected ones, or the context ones with -v.
 func (s *searcher) lineMatches(data []byte, selected bool) [][]int {
-	if s.col == nil {
+	if s.col == nil && !s.opts.onlyMatching {
 		return nil
 	}
 	if selected == s.opts.invert {
