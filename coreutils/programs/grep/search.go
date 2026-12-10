@@ -224,7 +224,7 @@ func (s *searcher) binaryLine(data []byte) {
 	case 'L':
 		s.done = true
 	default:
-		fmt.Fprintf(s.p.Stdout, "Binary file %s matches\n", s.in.label(s.opts))
+		s.w.binaryMatches()
 		s.done = true
 	}
 }

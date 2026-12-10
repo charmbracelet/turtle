@@ -684,6 +684,12 @@ func TestRunBinary(t *testing.T) {
 			want:  "Binary file a matches\n",
 		},
 		{
+			name:  "a match separates the groups of the next inputs",
+			args:  []string{"-A", "0", "foo", "a", "a", "b"},
+			files: fsx.MemoryFS{"a": {Data: []byte("foo\x00bar\n")}, "b": {Data: []byte("foo\n")}},
+			want:  "Binary file a matches\nBinary file a matches\n--\nb:foo\n",
+		},
+		{
 			name:  "text reads it as text",
 			args:  []string{"-a", "foo", "a"},
 			files: fsx.MemoryFS{"a": {Data: []byte("foo\x00bar\n")}},

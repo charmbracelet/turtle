@@ -117,6 +117,14 @@ func (w *filePrinter) match(selected bool, num, off int64, data []byte) {
 	w.print(b.String())
 }
 
+// binaryMatches writes that a binary input matches, in place of its lines.
+// Like a line, it separates the groups of the inputs after it, as GNU grep
+// does, but it's no group itself, so no separator comes before it.
+func (w *filePrinter) binaryMatches() {
+	*w.runWrote = true
+	w.print("Binary file " + w.label + " matches\n")
+}
+
 // write writes one output line, with the separator between groups of
 // non-adjacent lines the context options ask for. Lines of different
 // inputs are never adjacent.
