@@ -19,6 +19,14 @@ import (
 // Prog is the grep core utility.
 type Prog struct {
 	*coreutils.Runtime
+
+	// lineByLine runs the patterns on every line, as the searches without
+	// a prefilter do, so tests can compare both searches.
+	lineByLine bool
+
+	// buf and low are the buffers of the prefiltered searches, kept for
+	// the next input. Tests start buf small to cross its edges.
+	buf, low []byte
 }
 
 // New returns a new Prog.
