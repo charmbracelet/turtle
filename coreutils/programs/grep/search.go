@@ -213,9 +213,15 @@ func (s *searcher) binaryLine(data []byte) {
 	}
 	s.selected = true
 	s.count++
+	if s.opts.maxCount >= 0 && s.count >= s.opts.maxCount {
+		// The count stands as the max count asks for, and the rest of
+		// the input is left unread.
+		s.done = true
+	}
 	switch s.opts.output {
 	case 'c':
-		// The count keeps running through the rest of the input.
+		// The count keeps running through the rest of the input, unless
+		// the max count above left it unread.
 	case 'q':
 		s.done = true
 	case 'l':
