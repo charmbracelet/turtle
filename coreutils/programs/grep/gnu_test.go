@@ -726,6 +726,12 @@ func TestRunBinary(t *testing.T) {
 			want:  "1\n",
 		},
 		{
+			name:  "max count stops the count of a binary file",
+			args:  []string{"-c", "-m", "1", "foo", "a"},
+			files: fsx.MemoryFS{"a": {Data: []byte("foo\x00bar\nfoo\nfoo\n")}},
+			want:  "1\n",
+		},
+		{
 			name:     "invalid binary type",
 			args:     []string{"--binary-files=frob", "foo"},
 			wantErr:  "grep: invalid argument 'frob' for '--binary-files'\nTry 'grep --help' for more information.\n",
