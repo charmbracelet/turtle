@@ -210,10 +210,10 @@ func (h *handler) runNested(ctx context.Context, build turtle.NewFunc, opts turt
 		return 0, nil
 	}
 	if ctx.Err() != nil {
-		return 0, ctx.Err()
+		return 125, ctx.Err()
 	}
 	if exitErr, ok := errors.AsType[*turtle.ExitError](err); ok {
-		return exitErr.Code, exitErr.Err
+		return exitErr.Code, nil
 	}
 	return 1, err
 }
