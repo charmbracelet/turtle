@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	turtle "charm.land/turtle/coreutils"
+
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/interp"
 	"mvdan.cc/sh/v3/syntax"
@@ -36,6 +38,31 @@ func runScript(t *testing.T, dir, script string) (string, error) {
 	}
 	err = r.Run(t.Context(), program)
 	return out.String(), err
+}
+
+func runScriptSplit(t *testing.T, dir, script string) (stdout, stderr string, code int, err error) {
+	t.Helper()
+	var outBuf, errBuf bytes.Buffer
+	r, err := interp.New(
+		interp.Dir(dir),
+		interp.StdIO(nil, &outBuf, &errBuf),
+		interp.ExecHandlers(New()),
+	)
+	if err != nil {
+		t.Fatalf("failed to create interpreter: %v", err)
+	}
+	program, err := syntax.NewParser().Parse(strings.NewReader(script), "")
+	if err != nil {
+		t.Fatalf("failed to parse command %q: %v", script, err)
+	}
+	err = r.Run(t.Context(), program)
+	if err != nil {
+		if status, ok := errors.AsType[interp.ExitStatus](err); ok {
+			return outBuf.String(), errBuf.String(), int(status), nil
+		}
+		return outBuf.String(), errBuf.String(), -1, err
+	}
+	return outBuf.String(), errBuf.String(), 0, nil
 }
 
 func TestWithPriority(t *testing.T) {
@@ -262,6 +289,46 @@ func TestExecHandlerNestedExec(t *testing.T) {
 			t.Errorf("nested stdin should be empty, got %q err %v", data, err)
 		}
 	})
+	t.Run("nested utility exit is not reported twice", func(t *testing.T) {
+		t.Parallel()
+		tests := []struct {
+			name     string
+			script   string
+			wrapper  string
+			wantCode int
+			wantOut  string
+		}{
+			{"env", "env base64 does-not-exist", "env:", 1, ""},
+			{"xargs", "printf 'does-not-exist\\n' | xargs base64", "xargs:", 123, ""},
+			{"xargs continues after failing batch", "printf 'does-not-exist\\nreal.txt\\n' | xargs -n 1 base64", "xargs:", 123, "aGkK\n"},
+			{"nice", "nice base64 does-not-exist", "nice:", 1, ""},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				if err := os.WriteFile(filepath.Join(dir, "real.txt"), []byte("hi\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				stdout, stderr, code, err := runScriptSplit(t, dir, tc.script)
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if code != tc.wantCode {
+					t.Errorf("exit code = %d, want %d (stderr = %q)", code, tc.wantCode, stderr)
+				}
+				if stdout != tc.wantOut {
+					t.Errorf("stdout = %q, want %q", stdout, tc.wantOut)
+				}
+				if !strings.HasPrefix(stderr, "base64: does-not-exist:") {
+					t.Errorf("stderr = %q, want base64 diagnostic", stderr)
+				}
+				if strings.Contains(stderr, tc.wrapper) {
+					t.Errorf("stderr = %q, unexpected %s diagnostic", stderr, tc.wrapper)
+				}
+			})
+		}
+	})
 }
 
 func TestExecHandlerNestedEnvChdir(t *testing.T) {
@@ -381,6 +448,61 @@ func TestExecHandlerEnvironmentChanges(t *testing.T) {
 			}
 			if out != test.want {
 				t.Errorf("got %q, want %q", out, test.want)
+			}
+		})
+	}
+}
+
+type stubProg func(context.Context, ...string) error
+
+func (f stubProg) Run(ctx context.Context, args ...string) error {
+	return f(ctx, args...)
+}
+
+func TestRunNestedErrors(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("boom")
+
+	tests := []struct {
+		name     string
+		cancel   bool
+		runErr   error
+		wantCode int
+		wantErr  error
+	}{
+		{"success", false, nil, 0, nil},
+		{"exit error returns code and nil error", false, &turtle.ExitError{Code: 7, Err: boom}, 7, nil},
+		{"unexpected error returns 1 and error", false, boom, 1, boom},
+		{"canceled context returns 125 and context error", true, context.Canceled, 125, context.Canceled},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			if tc.cancel {
+				cancel()
+			} else {
+				defer cancel()
+			}
+
+			var out, errBuf bytes.Buffer
+			h := &handler{
+				hc: interp.HandlerContext{
+					Dir:    t.TempDir(),
+					Stdout: &out,
+					Stderr: &errBuf,
+				},
+			}
+			build := func(*turtle.Runtime) turtle.Program {
+				return stubProg(func(context.Context, ...string) error { return tc.runErr })
+			}
+			code, err := h.runNested(ctx, build, turtle.ExecOpts{Name: "stub"})
+			if code != tc.wantCode {
+				t.Errorf("code = %d, want %d", code, tc.wantCode)
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("err = %v, want %v", err, tc.wantErr)
 			}
 		})
 	}
