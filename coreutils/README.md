@@ -226,7 +226,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | GNU | `sha512sum` | Compute SHA-512 checksums | — | [✅](spec/gnu/sha2-utilities.md) |
 | GNU | `shuf`* | Generate random permutations | — | [✅](spec/gnu/shuf-invocation.md) |
 | GNU | `stat`* | Print file and file system status | — | [✅](spec/gnu/stat-invocation.md) |
-| GNU | `sum` | Print a legacy checksum and block count | — | [❌](spec/gnu/sum-invocation.md) |
+| GNU | `sum` | Print a legacy checksum and block count | — | [✅](spec/gnu/sum-invocation.md) |
 | GNU | `sync`* | Flush file system buffers | — | [✅](spec/gnu/sync-invocation.md) |
 | GNU | `tac` | Concatenate and print files in reverse | — | [✅](spec/gnu/tac-invocation.md) |
 | GNU | `tar`* | Create and extract file archives | — | [✅](https://web.archive.org/web/https://www.gnu.org/software/tar/manual/tar.html) |
