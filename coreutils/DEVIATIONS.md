@@ -434,6 +434,21 @@
   and `+` flags of printf are not applied, and `--cached` is accepted and
   does nothing.
 
+### sum
+
+* Long options must be given whole: GNU accepts its unambiguous
+  abbreviations, so `sum --sys` selects System V there and is an
+  unrecognized option here.
+* Names in the diagnostics are written as they were given and carry the
+  error text of the runtime file system, so a missing operand reads
+  `file does not exist` where GNU prints the errno of the failed open, and
+  a directory fails with the read error the file system gives rather than
+  GNU's `Is a directory`.
+* The usage text keeps the hanging option table of this project and
+  describes only what the utility does, where GNU reuses the cksum driver
+  and advertises `Print or check BSD (16-bit) checksums.` for a program
+  that never checks.
+
 ### sync
 
 * Flushes through the runtime file system, so the whole system is only
