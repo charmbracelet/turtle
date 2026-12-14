@@ -135,6 +135,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | Foundational | `printf` | Format and print arguments | [✅](spec/posix/printf.md) | [✅](spec/gnu/printf-invocation.md) |
 | Foundational | `test` | Evaluate a conditional expression | [✅](spec/posix/test.md) | [✅](spec/gnu/test-invocation.md) |
 | Foundational | `expr`* | Evaluate an expression | [✅](spec/posix/expr.md) | [✅](spec/gnu/expr-invocation.md) |
+| Foundational | `bc` | Evaluate expressions from standard input | [❌](spec/posix/bc.md) | — |
 | Foundational | `sleep` | Suspend execution for an interval | [✅](spec/posix/sleep.md) | [✅](spec/gnu/sleep-invocation.md) |
 | Filesystem | `touch` | Change file access and modification times | [✅](spec/posix/touch.md) | [✅](spec/gnu/touch-invocation.md) |
 | Filesystem | `chmod` | Change file permission modes | [✅](spec/posix/chmod.md) | [✅](spec/gnu/chmod-invocation.md) |
@@ -163,6 +164,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | Text | `cut` | Cut out fields from input lines | [✅](spec/posix/cut.md) | [✅](spec/gnu/cut-invocation.md) |
 | Text | `join`* | Join lines of two files on a common field | [✅](spec/posix/join.md) | [✅](spec/gnu/join-invocation.md) |
 | Text | `sort` | Sort lines of text | [✅](spec/posix/sort.md) | [✅](spec/gnu/sort-invocation.md) |
+| Text | `tsort` | Topologically sort pairs from standard input | [❌](spec/posix/tsort.md) | [❌](spec/gnu/tsort-invocation.md) |
 | Text | `paste` | Merge lines of files | [✅](spec/posix/paste.md) | [✅](spec/gnu/paste-invocation.md) |
 | Text | `tee`* | Duplicate standard input | [✅](spec/posix/tee.md) | [✅](spec/gnu/tee-invocation.md) |
 | Text | `tr` | Translate or delete characters | [✅](spec/posix/tr.md) | [✅](spec/gnu/tr-invocation.md) |
@@ -194,6 +196,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | System / Process | `ps` | Report process status | [❌](spec/posix/ps.md) | ❌ |
 | System / Process | `time`* | Time the execution of a command | [✅](spec/posix/time.md) | [✅](https://www.gnu.org/software/time/manual/time.html) |
 | System / Process | `timeout`* | Run a command with a time limit | [✅](spec/posix/timeout.md) | [✅](spec/gnu/timeout-invocation.md) |
+| System / Process | `tty` | Print the terminal on standard input | [❌](spec/posix/tty.md) | [❌](spec/gnu/tty-invocation.md) |
 | System / Process | `uname`* | Print system information | [✅](spec/posix/uname.md) | [✅](spec/gnu/uname-invocation.md) |
 | System / Process | `who` | Print who is logged in | [❌](spec/posix/who.md) | [❌](spec/gnu/who-invocation.md) |
 | Encoding / Archive | `iconv` | Convert text between character encodings | [❌](spec/posix/iconv.md) | ❌ |
@@ -202,14 +205,17 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | Encoding / Archive | `zcat` | Decompress files to standard output | [✅](spec/posix/zcat.md) | ❌ |
 | Encoding / Archive | `uudecode` | Decode a uuencoded file | [✅](spec/posix/uudecode.md) | ❌ |
 | Encoding / Archive | `uuencode` | Encode a binary file as text | [✅](spec/posix/uuencode.md) | ❌ |
+| GNU | `b2sum` | Compute BLAKE2b checksums | — | [❌](spec/gnu/b2sum-invocation.md) |
 | GNU | `base32` | Encode and decode base32 data | — | [✅](spec/gnu/base32-invocation.md) |
 | GNU | `base64` | Encode and decode base64 data | — | [✅](spec/gnu/base64-invocation.md) |
+| GNU | `fmt` | Reformat text paragraphs to a given width | — | [❌](spec/gnu/fmt-invocation.md) |
 | GNU | `gzip` | Compress files with gzip | — | [✅](https://web.archive.org/web/https://www.gnu.org/software/gzip/manual/gzip.html) |
 | GNU | `gunzip` | Decompress gzip files | — | [✅](https://web.archive.org/web/https://www.gnu.org/software/gzip/manual/gzip.html) |
 | GNU | `gzcat` | Decompress gzip files to standard output | — | [✅](https://web.archive.org/web/https://www.gnu.org/software/gzip/manual/gzip.html) |
 | GNU | `install` | Copy files and set attributes | — | [✅](spec/gnu/install-invocation.md) |
 | GNU | `md5sum` | Compute MD5 checksums | — | [✅](spec/gnu/md5sum-invocation.md) |
 | GNU | `mktemp` | Create a temporary file or directory | — | [✅](spec/gnu/mktemp-invocation.md) |
+| GNU | `numfmt` | Convert numbers to and from human-readable form | — | [❌](spec/gnu/numfmt-invocation.md) |
 | GNU | `nproc` | Print the number of processing units | — | [✅](spec/gnu/nproc-invocation.md) |
 | GNU | `printenv` | Print environment variables | — | [✅](spec/gnu/printenv-invocation.md) |
 | GNU | `seq` | Print a sequence of numbers | — | [✅](spec/gnu/seq-invocation.md) |
@@ -220,6 +226,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | GNU | `sha512sum` | Compute SHA-512 checksums | — | [✅](spec/gnu/sha2-utilities.md) |
 | GNU | `shuf`* | Generate random permutations | — | [✅](spec/gnu/shuf-invocation.md) |
 | GNU | `stat`* | Print file and file system status | — | [✅](spec/gnu/stat-invocation.md) |
+| GNU | `sum` | Print a legacy checksum and block count | — | [❌](spec/gnu/sum-invocation.md) |
 | GNU | `sync`* | Flush file system buffers | — | [✅](spec/gnu/sync-invocation.md) |
 | GNU | `tac` | Concatenate and print files in reverse | — | [✅](spec/gnu/tac-invocation.md) |
 | GNU | `tar`* | Create and extract file archives | — | [✅](https://web.archive.org/web/https://www.gnu.org/software/tar/manual/tar.html) |
@@ -228,6 +235,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | GNU | `whoami`* | Print the effective user name | — | [✅](spec/gnu/whoami-invocation.md) |
 | GNU | `yes` | Print a string repeatedly | — | [✅](spec/gnu/yes-invocation.md) |
 | Extra | `curl` | Transfer files from and to URLs | — | [❌](https://curl.se/docs/manpage.html) |
+| Extra | `look` | Display lines beginning with a given string | — | [❌](https://manpages.debian.org/bookworm/bsdextrautils/look.1.en.html) |
 | Extra | `shasum`* | Print or check SHA checksums | — | [✅](https://perldoc.perl.org/shasum) |
 | Extra | `unzip`* | Extract files from ZIP archives | — | [✅](https://manpages.debian.org/bookworm/unzip/unzip.1.en.html) |
 | Extra | `wget` | Download files over HTTP and FTP | — | [❌](https://www.gnu.org/software/wget/manual/wget.html) |
