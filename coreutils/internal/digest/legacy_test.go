@@ -126,7 +126,7 @@ func TestStreamWrappedEOF(t *testing.T) {
 					t.Errorf("Legacy.Sum() error = %v, want %v", err, test.err)
 				}
 			}
-			if _, err := testSHA256.digestStream(t.Context(), r); !errors.Is(err, test.err) {
+			if _, err := testSHA256.digestStream(t.Context(), r, 0); !errors.Is(err, test.err) {
 				t.Errorf("digestStream() error = %v, want %v", err, test.err)
 			}
 		})

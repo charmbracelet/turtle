@@ -1,7 +1,7 @@
 // Package digest provides shared checksum behavior: digest output and
-// verification for md5sum, sha1sum, the sha*sum family and shasum, plus the
-// context-checked stream reader and BSD/System V 16-bit checksums used by sum
-// and cksum.
+// verification for md5sum, b2sum, sha1sum, the sha*sum family and shasum,
+// plus the context-checked stream reader and BSD/System V 16-bit checksums
+// used by sum and cksum.
 package digest
 
 import (
@@ -10,6 +10,8 @@ import (
 	"errors"
 	"hash"
 	"io"
+	"maps"
+	"strconv"
 	"strings"
 
 	"charm.land/turtle/coreutils"
@@ -28,8 +30,46 @@ type Algorithm struct {
 	// "MD5 (file) = d41d8cd98f00b204e9800998ecf8427e".
 	Tag string
 
-	// New returns a new hash of the algorithm.
+	// New returns a new hash of the algorithm. Fixed-size algorithms
+	// declare it; size-parameterized ones declare NewSize instead.
 	New func() hash.Hash
+
+	// NewSize returns a new hash of the algorithm, writing a digest of the
+	// given number of bytes, bounded by MaxSize.
+	NewSize func(size int) (hash.Hash, error)
+
+	// MaxSize is the largest digest size NewSize takes, in bytes. Zero
+	// means the algorithm has one fixed size.
+	MaxSize int
+
+	// SizeOptions are the options the utility adds to the shared ones,
+	// which may choose the digest size of the run.
+	SizeOptions []SizeOption
+
+	// Usage is the text the utility writes for --help. The shared usage of
+	// the {prog}sum utilities is used when it's empty.
+	Usage string
+}
+
+// SizeOption is one of the options an algorithm's utility adds to the
+// shared ones, like the --length of b2sum, which may set the digest size
+// of the run.
+type SizeOption struct {
+	// Long is the name of the long option, without the dashes.
+	Long string
+
+	// Short is the option's character, which the long form stands for. An
+	// option without a short character holds a rune above 0x200, out of
+	// the range the shared long-only options use.
+	Short rune
+
+	// Valued tells whether the option takes an argument.
+	Valued bool
+
+	// Set takes the argument of the option and may adjust the digest size,
+	// in bytes, which the run hashes with. Its error is reported as a
+	// usage error.
+	Set func(size *int, value string) error
 }
 
 // chunkSize is how many bytes of an input are read at a time, which is also
@@ -67,10 +107,14 @@ func Stream(ctx context.Context, r io.Reader, write func([]byte)) (int64, error)
 // It returns a [*coreutils.ExitError] when an operand failed, and the context
 // error when ctx is done.
 func (a Algorithm) Run(ctx context.Context, rt *coreutils.Runtime, args []string) error {
-	if done, err := stdopts.Check(rt, a.Name, Usage(a.Name), optSet, args); done {
+	usage := a.Usage
+	if usage == "" {
+		usage = Usage(a.Name)
+	}
+	if done, err := stdopts.Check(rt, a.Name, usage, a.flagSet(), args); done {
 		return err
 	}
-	opts, operands, err := parseFlags(args)
+	opts, operands, err := a.parseFlags(args)
 	if err != nil {
 		return stdopts.UsageError(rt, a.Name, err)
 	}
@@ -97,7 +141,7 @@ func (a Algorithm) digests(ctx context.Context, rt *coreutils.Runtime, opts opti
 			failed = true
 			continue
 		}
-		sum, err := a.digestStream(ctx, r)
+		sum, err := a.digestStream(ctx, r, opts.size)
 		r.Close()
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -121,13 +165,29 @@ func (a Algorithm) digests(ctx context.Context, rt *coreutils.Runtime, opts opti
 	return nil
 }
 
-// digestStream returns the digest of r, holding it as long as ctx isn't done.
-func (a Algorithm) digestStream(ctx context.Context, r io.Reader) ([]byte, error) {
-	h := a.New()
+// digestStream returns the digest of r of the wanted size, holding it as
+// long as ctx isn't done.
+func (a Algorithm) digestStream(ctx context.Context, r io.Reader, size int) ([]byte, error) {
+	h, err := a.newHash(size)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := Stream(ctx, r, func(b []byte) { h.Write(b) }); err != nil {
 		return nil, err
 	}
 	return h.Sum(nil), nil
+}
+
+// newHash returns a hash writing digests of size bytes. The fixed-size
+// algorithms ignore it, and a size of zero means the default: the maximum.
+func (a Algorithm) newHash(size int) (hash.Hash, error) {
+	if a.NewSize == nil {
+		return a.New(), nil
+	}
+	if size == 0 {
+		size = a.MaxSize
+	}
+	return a.NewSize(size)
 }
 
 // line returns the line the utility writes for the digest of a file name.
@@ -153,6 +213,13 @@ func (a Algorithm) line(opts options, name string, sum []byte) string {
 	}
 	if opts.tag {
 		b.WriteString(a.Tag)
+		// A size-parameterized algorithm tells a digest shorter than the
+		// maximum apart in the name, writing "BLAKE2b-256" for the
+		// 256-bit one.
+		if a.MaxSize > 0 && opts.size < a.MaxSize {
+			b.WriteRune('-')
+			b.WriteString(strconv.Itoa(opts.size * 8))
+		}
 		b.WriteString(" (")
 		b.WriteString(name)
 		b.WriteString(") = ")
@@ -204,6 +271,10 @@ type options struct {
 	// modeSet tells whether -b or -t was given, which GNU takes as a conflict
 	// with both -c and --tag.
 	modeSet bool
+
+	// size is the digest size of the run, in bytes, for a
+	// size-parameterized algorithm.
+	size int
 }
 
 // longOptions maps the long options of the utility to the short ones they
@@ -233,6 +304,25 @@ const (
 
 // optSet describes the options of the {prog}sum utilities.
 var optSet = getopt.Set{Long: longOptions}
+
+// flagSet describes the options of the utility, the shared ones plus the
+// extras, over a copy which leaves the shared set untouched.
+func (a Algorithm) flagSet() getopt.Set {
+	if len(a.SizeOptions) == 0 {
+		return optSet
+	}
+	set := optSet
+	long := make(map[string]rune, len(longOptions)+len(a.SizeOptions))
+	maps.Copy(long, longOptions)
+	for _, o := range a.SizeOptions {
+		long[o.Long] = o.Short
+		if o.Valued {
+			set.Valued += string(o.Short)
+		}
+	}
+	set.Long = long
+	return set
+}
 
 // Usage returns the usage text of the {prog}sum utility named prog.
 func Usage(prog string) string {
@@ -291,9 +381,9 @@ func (o options) validate() error {
 
 // parseFlags parses the options and operands. Option parsing stops at the
 // first operand or at "--".
-func parseFlags(args []string) (options, []string, error) {
-	var opts options
-	operands, err := optSet.Parse(args, func(opt rune, value string) error {
+func (a Algorithm) parseFlags(args []string) (options, []string, error) {
+	opts := options{size: a.MaxSize}
+	operands, err := a.flagSet().Parse(args, func(opt rune, value string) error {
 		switch opt {
 		case 'b':
 			opts.binary, opts.modeSet = true, true
@@ -319,7 +409,7 @@ func parseFlags(args []string) (options, []string, error) {
 		case optTag:
 			opts.tag = true
 		default:
-			return getopt.InvalidOption(opt)
+			return a.setExtra(&opts, opt, value)
 		}
 		return nil
 	})
@@ -327,4 +417,17 @@ func parseFlags(args []string) (options, []string, error) {
 		return options{}, nil, err
 	}
 	return opts, operands, nil
+}
+
+// setExtra applies an option which isn't one of the shared ones.
+func (a Algorithm) setExtra(opts *options, opt rune, value string) error {
+	for _, o := range a.SizeOptions {
+		if o.Short == opt {
+			if o.Set != nil {
+				return o.Set(&opts.size, value)
+			}
+			return nil
+		}
+	}
+	return getopt.InvalidOption(opt)
 }
