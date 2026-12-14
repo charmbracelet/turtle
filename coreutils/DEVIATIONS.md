@@ -503,6 +503,21 @@
   to one nanosecond, so it still times out, where GNU would keep a tiny
   positive interval.
 
+### tsort
+
+* Implements the POSIX `-w` exit status, the number of cycles found capped
+  at an implementation-defined 124; GNU accepts `-w` and ignores it,
+  always exiting 1 on a cycle.
+* Follows GNU's cycle breaking and resume in shape, but the item order of
+  the reports, the closing relation dropped and the remaining tie-breaking
+  are ours, as POSIX leaves them unspecified.
+* Labels the standard input `standard input` in its colon diagnostics for
+  both the implicit input and an explicit `-` operand, following the
+  convention of the shared digest checker; GNU tsort prints `-` instead.
+* Quotes operand names by GNU's quotef classes, but wraps names holding
+  control or unprintable bytes in plain single quotes instead of GNU's
+  `$'...'` escapes.
+
 ### tty
 
 * Tests the standard input with the runtime's terminal check, so an
