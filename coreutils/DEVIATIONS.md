@@ -341,6 +341,33 @@
   125, the status GNU uses without `POSIXLY_CORRECT`, where POSIX requires
   127.
 
+### numfmt
+
+* Diagnoses a bad argument of `--from`, `--to`, `--invalid` and `--round` as
+  `invalid argument 'x' for '--option'`, and an ambiguous one as
+  `ambiguous argument 'x' for '--option'`, both followed by the hint to the
+  help, where GNU calls the value an invalid option, lists the values it
+  takes and prints no hint.
+* Takes no abbreviations of the long option names, where GNU's getopt_long
+  takes any unambiguous prefix of one; the arguments of those options are
+  abbreviated as GNU accepts them.
+* Holds numbers exactly, so the digits GNU's long double loses past 18 of
+  them are kept. The limits GNU refuses to convert or to print, and the
+  `--debug` warning about a longer input, are the ones GNU reports.
+* Refuses a `--padding` value, or a width or precision of a `--format`
+  string, past 65536 characters, where GNU clamps the width to its counter
+  and then fills the output. The alignment a padded input field earns on its
+  own is not bounded that way.
+* Reads no locale, so `--grouping` and the quote flag of `--format` print no
+  separator, and an input number takes no grouping characters and only the
+  `.` decimal point: the C/POSIX behavior of GNU, with the warning
+  `--debug` reports in it. A non-breaking space leads a unit suffix as the
+  manual says, but the other blanks a UTF-8 locale accepts do not, and a
+  longer separator has to be given with `--unit-separator`.
+* Accepts only digits for a header count, and digits with an optional leading
+  `-` for padding, where the C integer parsers behind GNU also skip leading
+  blanks and take a leading `+`.
+
 ### od
 
 * Takes the type sizes of an x86-64 GNU system: 16-byte integers are
