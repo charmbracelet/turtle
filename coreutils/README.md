@@ -164,7 +164,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | Text | `cut` | Cut out fields from input lines | [✅](spec/posix/cut.md) | [✅](spec/gnu/cut-invocation.md) |
 | Text | `join`* | Join lines of two files on a common field | [✅](spec/posix/join.md) | [✅](spec/gnu/join-invocation.md) |
 | Text | `sort` | Sort lines of text | [✅](spec/posix/sort.md) | [✅](spec/gnu/sort-invocation.md) |
-| Text | `tsort` | Topologically sort pairs from standard input | [❌](spec/posix/tsort.md) | [❌](spec/gnu/tsort-invocation.md) |
+| Text | `tsort`* | Topologically sort pairs from standard input | [✅](spec/posix/tsort.md) | [✅](spec/gnu/tsort-invocation.md) |
 | Text | `paste` | Merge lines of files | [✅](spec/posix/paste.md) | [✅](spec/gnu/paste-invocation.md) |
 | Text | `tee`* | Duplicate standard input | [✅](spec/posix/tee.md) | [✅](spec/gnu/tee-invocation.md) |
 | Text | `tr` | Translate or delete characters | [✅](spec/posix/tr.md) | [✅](spec/gnu/tr-invocation.md) |
