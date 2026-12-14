@@ -27,9 +27,9 @@ task bin
 
 ## Example
 
-`SystemRuntime` wires utilities to the operating system, including the standard
-streams, environment and file system. An empty directory argument uses the
-current working directory of the process:
+[`SystemRuntime`][system-runtime] wires utilities to the operating system,
+including the standard streams, environment and file system. An empty directory
+argument uses the current working directory of the process:
 
 ```go
 package main
@@ -58,10 +58,10 @@ func main() {
 }
 ```
 
-For custom or in-memory execution, instantiate a `Runtime` directly, setting
-`FS` to an [`fsx.MemoryFS`](/fsx/README.md) and providing any desired standard
-streams, working directory or environment. Utilities use the state in their
-runtime, so no process-wide changes are needed.
+For custom or in-memory execution, instantiate a [`Runtime`][runtime] directly,
+setting `FS` to an [`fsx.MemoryFS`](/fsx/README.md) and providing any desired
+standard streams, working directory or environment. Utilities use the state in
+their runtime, so no process-wide changes are needed.
 
 ## Structure
 
@@ -236,3 +236,5 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 [mvdan]: https://github.com/mvdan/sh
 [crush]: https://github.com/charmbracelet/crush
 [task]: https://taskfile.dev
+[system-runtime]: https://pkg.go.dev/charm.land/turtle/coreutils#SystemRuntime
+[runtime]: https://pkg.go.dev/charm.land/turtle/coreutils#Runtime

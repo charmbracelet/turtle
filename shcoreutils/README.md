@@ -29,12 +29,15 @@ func main() {
 ```
 
 By default the Turtle implementations shadow the system ones. Use
-`shcoreutils.New` with `shcoreutils.WithPriority` to change that:
+[`shcoreutils.New`][shcoreutils-new] with
+[`shcoreutils.WithPriority`][shcoreutils-with-priority] to change that:
 
-- `PriorityTurtle` (default): always run the Turtle implementations.
-- `PrioritySystem`: run the system utility when it resolves in PATH,
-  falling back to Turtle otherwise.
-- `PriorityAuto`: Turtle on Windows, system utilities elsewhere.
+- [`PriorityTurtle`][shcoreutils-priority] (default): always run the Turtle
+  implementations.
+- [`PrioritySystem`][shcoreutils-priority]: run the system utility when it
+  resolves in PATH, falling back to Turtle otherwise.
+- [`PriorityAuto`][shcoreutils-priority]: Turtle on Windows, system utilities
+  elsewhere.
 
 On Windows, a few programs whose system namesakes are unrelated tools
 (`find`, `sort`, `expand`, `timeout`) always run as Turtle, whatever the
@@ -50,3 +53,7 @@ Install it with:
 ```bash
 go get charm.land/turtle/shcoreutils@latest
 ```
+
+[shcoreutils-new]: https://pkg.go.dev/charm.land/turtle/shcoreutils#New
+[shcoreutils-with-priority]: https://pkg.go.dev/charm.land/turtle/shcoreutils#WithPriority
+[shcoreutils-priority]: https://pkg.go.dev/charm.land/turtle/shcoreutils#Priority
