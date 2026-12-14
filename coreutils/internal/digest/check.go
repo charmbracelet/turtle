@@ -37,8 +37,10 @@ type checker struct {
 	rt   *coreutils.Runtime
 	opts options
 
-	// hexLen is how many hexadecimal characters a digest of the algorithm has.
-	hexLen int
+	// hexMin and hexMax bound the hexadecimal length of a line's digest:
+	// one size for a fixed algorithm, any whole byte count for a
+	// size-parameterized one.
+	hexMin, hexMax int
 
 	// reversed is shared by every checksum file of a run, like GNU keeps it.
 	reversed int
@@ -54,12 +56,12 @@ type checker struct {
 // verify reads the checksum lines of each operand and compares them with the
 // digest of the files they name.
 func (a Algorithm) verify(ctx context.Context, rt *coreutils.Runtime, opts options, operands []string) error {
-	c := &checker{
-		a:        a,
-		rt:       rt,
-		opts:     opts,
-		hexLen:   2 * a.New().Size(),
-		reversed: formatUnknown,
+	c := &checker{a: a, rt: rt, opts: opts, reversed: formatUnknown}
+	if a.MaxSize > 0 {
+		c.hexMin, c.hexMax = 2, 2*a.MaxSize
+	} else {
+		c.hexMin = 2 * a.New().Size()
+		c.hexMax = c.hexMin
 	}
 
 	var failed bool
@@ -149,7 +151,9 @@ func (c *checker) verifyLine(ctx context.Context, label string, number int, line
 	}
 	c.valid = true
 
-	sum, err := c.digestOf(ctx, e.name)
+	// The file is hashed at the digest length the line declares, which is
+	// why --length doesn't take part in the verification.
+	sum, err := c.digestOf(ctx, e.name, e.size)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return ctx.Err()
@@ -175,14 +179,15 @@ func (c *checker) verifyLine(ctx context.Context, label string, number int, line
 	return nil
 }
 
-// digestOf returns the digest of a file named by a checksum line.
-func (c *checker) digestOf(ctx context.Context, name string) ([]byte, error) {
+// digestOf returns the digest of a file named by a checksum line, at the
+// size the line declares.
+func (c *checker) digestOf(ctx context.Context, name string, size int) ([]byte, error) {
 	r, err := input.Open(c.rt, ctx, input.New(name))
 	if err != nil {
 		return nil, err
 	}
 	defer r.Close()
-	return c.a.digestStream(ctx, r)
+	return c.a.digestStream(ctx, r, size)
 }
 
 // report writes the summary of a checksum file and returns whether every
@@ -228,11 +233,12 @@ func (c *checker) warnf(n int, singular, plural string) {
 	stdopts.Errorf(c.rt, c.a.Name, "%s", warning)
 }
 
-// entry is a checksum line: the digest to compare and the file it was taken
-// from.
+// entry is a checksum line: the digest to compare, the size it declares,
+// and the file it was taken from.
 type entry struct {
 	name string
 	sum  string
+	size int
 }
 
 // parseEntry splits a checksum line into its digest and file name. It takes both
@@ -247,21 +253,18 @@ func (c *checker) parseEntry(s string) (entry, bool) {
 		s, escaped = rest, true
 	}
 
+	// A line holding the algorithm name is BSD-style; no other format can
+	// begin with it, since a tag is never a valid digest prefix.
 	if rest, ok := strings.CutPrefix(s, c.a.Tag); ok {
-		if name, ok := strings.CutPrefix(strings.TrimPrefix(rest, " "), "("); ok {
-			return c.parseBSDEntry(name, escaped)
-		}
+		return c.parseTagged(rest, escaped)
 	}
 
-	if len(s) < c.hexLen+2 {
-		return entry{}, false
-	}
 	i := strings.IndexAny(s, " \t")
-	if i < 0 {
+	if i < c.hexMin || i > c.hexMax || i%2 != 0 || i+1 >= len(s) {
 		return entry{}, false
 	}
-	e := entry{sum: s[:i]}
-	if !validHex(e.sum, c.hexLen) {
+	e := entry{sum: s[:i], size: i / 2}
+	if !c.validHex(e.sum) {
 		return entry{}, false
 	}
 
@@ -293,6 +296,52 @@ func (c *checker) parseEntry(s string) (entry, bool) {
 	return e, true
 }
 
+// parseTagged takes what follows the algorithm name of a BSD-style line. A
+// size-parameterized algorithm may carry the digest length in a "-bits"
+// suffix, as in "BLAKE2b-256"; its name alone declares the maximum.
+func (c *checker) parseTagged(rest string, escaped bool) (entry, bool) {
+	bits := 0
+	if c.a.MaxSize > 0 {
+		bits = 8 * c.a.MaxSize
+		if after, ok := strings.CutPrefix(rest, "-"); ok {
+			var found bool
+			if bits, after, found = cutBits(after, bits); !found {
+				return entry{}, false
+			}
+			rest = after
+		}
+	}
+
+	name, ok := strings.CutPrefix(strings.TrimPrefix(rest, " "), "(")
+	if !ok {
+		return entry{}, false
+	}
+	e, ok := c.parseBSDEntry(name, escaped)
+	if !ok || bits > 0 && len(e.sum)*4 != bits {
+		return entry{}, false
+	}
+	return e, true
+}
+
+// cutBits takes the decimal bit length which starts s, a multiple of 8 up to
+// max, and returns what follows it.
+func cutBits(s string, max int) (bits int, rest string, ok bool) {
+	end := strings.IndexFunc(s, func(r rune) bool {
+		return r < '0' || r > '9'
+	})
+	if end < 0 {
+		end = len(s)
+	}
+	if end == 0 {
+		return 0, s, false
+	}
+	n, err := strconv.Atoi(s[:end])
+	if err != nil || n%8 != 0 || n < 8 || n > max {
+		return 0, s, false
+	}
+	return n, s[end:], true
+}
+
 // parseBSDEntry splits what follows the "(" of a BSD-style line, which holds the
 // file name up to its last ")", and the digest which follows the "=".
 func (c *checker) parseBSDEntry(s string, escaped bool) (entry, bool) {
@@ -306,9 +355,10 @@ func (c *checker) parseBSDEntry(s string, escaped bool) (entry, bool) {
 		return entry{}, false
 	}
 	e := entry{name: s[:end], sum: strings.TrimLeft(rest, " \t")}
-	if !validHex(e.sum, c.hexLen) {
+	if !c.validHex(e.sum) {
 		return entry{}, false
 	}
+	e.size = len(e.sum) / 2
 
 	if escaped {
 		name, ok := unescapeName(e.name)
@@ -348,15 +398,15 @@ func unescapeName(s string) (string, bool) {
 	return b.String(), true
 }
 
-// validHex reports whether s is a digest of the algorithm, holding exactly
-// length hexadecimal characters.
-func validHex(s string, length int) bool {
-	if len(s) != length {
+// validHex reports whether s holds a whole number of hex bytes within the
+// digest sizes the checker takes.
+func (c *checker) validHex(s string) bool {
+	if len(s) < c.hexMin || len(s) > c.hexMax || len(s)%2 != 0 {
 		return false
 	}
-	for i := range length {
-		switch c := s[i]; {
-		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
+	for i := range len(s) {
+		switch ch := s[i]; {
+		case ch >= '0' && ch <= '9', ch >= 'a' && ch <= 'f', ch >= 'A' && ch <= 'F':
 		default:
 			return false
 		}

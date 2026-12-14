@@ -497,6 +497,7 @@ func TestHelpVersion(t *testing.T) {
 		{"sha256sum", Usage("sha256sum"), testSHA256.Run},
 		{"sha384sum", Usage("sha384sum"), testSHA384.Run},
 		{"sha512sum", Usage("sha512sum"), testSHA512.Run},
+		{"vsum", testVarSize.Usage, testVarSize.Run},
 	}
 
 	for _, test := range tests {

@@ -205,7 +205,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | Encoding / Archive | `zcat` | Decompress files to standard output | [✅](spec/posix/zcat.md) | ❌ |
 | Encoding / Archive | `uudecode` | Decode a uuencoded file | [✅](spec/posix/uudecode.md) | ❌ |
 | Encoding / Archive | `uuencode` | Encode a binary file as text | [✅](spec/posix/uuencode.md) | ❌ |
-| GNU | `b2sum` | Compute BLAKE2b checksums | — | [❌](spec/gnu/b2sum-invocation.md) |
+| GNU | `b2sum` | Compute BLAKE2b checksums | — | [✅](spec/gnu/b2sum-invocation.md) |
 | GNU | `base32` | Encode and decode base32 data | — | [✅](spec/gnu/base32-invocation.md) |
 | GNU | `base64` | Encode and decode base64 data | — | [✅](spec/gnu/base64-invocation.md) |
 | GNU | `fmt` | Reformat text paragraphs to a given width | — | [❌](spec/gnu/fmt-invocation.md) |
