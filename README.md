@@ -93,8 +93,9 @@ side fully compatible with the stdlib.
   rename, remove, chmod, mkdir and others
 * Default implementations:
   * System (delegates to real FS)
-  * Memory FS
   * [`os.Root`][osroot] wrapper
+  * Memory FS
+  * Read-only FS
 
 ```bash
 go install charm.land/turtle/fsx@latest
@@ -103,6 +104,7 @@ go install charm.land/turtle/fsx@latest
 * `fsx.SystemFS(workingDir)`: use the system's FS
 * `fsx.RootFS(root)` wraps an `os.Root` making it compatible with `fsx.FS`
 * `fsx.MemoryFS`: an in-memory FS
+* `fsx.ReadOnlyFS`: wraps any implementation to make it read-only
 
 [Check out the full docs on the fsx module here](/coreutils/README.md).
 
