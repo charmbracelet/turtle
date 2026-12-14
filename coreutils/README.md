@@ -208,7 +208,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | GNU | `b2sum` | Compute BLAKE2b checksums | — | [✅](spec/gnu/b2sum-invocation.md) |
 | GNU | `base32` | Encode and decode base32 data | — | [✅](spec/gnu/base32-invocation.md) |
 | GNU | `base64` | Encode and decode base64 data | — | [✅](spec/gnu/base64-invocation.md) |
-| GNU | `fmt` | Reformat text paragraphs to a given width | — | [❌](spec/gnu/fmt-invocation.md) |
+| GNU | `fmt`* | Reformat text paragraphs to a given width | — | [✅](spec/gnu/fmt-invocation.md) |
 | GNU | `gzip` | Compress files with gzip | — | [✅](https://web.archive.org/web/https://www.gnu.org/software/gzip/manual/gzip.html) |
 | GNU | `gunzip` | Decompress gzip files | — | [✅](https://web.archive.org/web/https://www.gnu.org/software/gzip/manual/gzip.html) |
 | GNU | `gzcat` | Decompress gzip files to standard output | — | [✅](https://web.archive.org/web/https://www.gnu.org/software/gzip/manual/gzip.html) |
