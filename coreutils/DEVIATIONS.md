@@ -195,6 +195,37 @@
   pathnames instead of the system's `ARG_MAX` limit, and `-nouser` and
   `-nogroup` consult the user and group databases of the host system.
 
+### fmt
+
+* Optimizes each paragraph in one piece, while fmt.c stops at a buffer of
+  a thousand words and stitches a costed seam there: output can differ
+  past that size, and the whole paragraph is kept in memory.
+* Counts the width in characters, where the C program counts bytes, so
+  lines with multibyte text wrap at different places than GNU's.
+* Reports unparsable or out-of-range numbers with GNU's wording, quote
+  style and status 1, takes zero for either width or goal and caps the
+  width at 2500 as the C program does, but omits the errno note that GNU
+  appends to those diagnostics.
+* Generic option faults, such as an unknown flag or a missing argument,
+  exit 2 with the try-help hint like the other utilities here, where
+  GNU's fmt exits 1; a numeric error instead exits 1 without the hint,
+  and a -WIDTH-looking argument after the first exits 1 while keeping
+  the hint, both as GNU does.
+* Binds a given goal to the width in effect when it is parsed, so a lone
+  `-g 80` is refused even though the implicit width of its own rule is 90
+  later; the manual's sentence on the defaults allows both readings.
+* Long options are taken in full: the unambiguous abbreviations GNU getopt
+  accepts, like `--wid`, are refused.
+* Plain forms other than the leading `-WIDTH` shortcut, like `-POSIX` or
+  `-GNU`, are not implemented; they are diagnosed as invalid options.
+* Re-introduces tabs in spacing of a file whose input had them, as GNU
+  does, but rebuilds a `-p` pass-through line's blanks only to their
+  column, keeping its remaining bytes as they came.
+* A blank line ends its paragraph and prints as the empty line even when
+  it held blanks, matching GNU, and a filled line always ends with a
+  newline, where an unterminated pass-through line at the end of the
+  input does not.
+
 ### grep
 
 * Doesn't implement backreferences in BREs, nor `-P`, which would need an
