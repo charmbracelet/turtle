@@ -215,7 +215,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | GNU | `install` | Copy files and set attributes | — | [✅](spec/gnu/install-invocation.md) |
 | GNU | `md5sum` | Compute MD5 checksums | — | [✅](spec/gnu/md5sum-invocation.md) |
 | GNU | `mktemp` | Create a temporary file or directory | — | [✅](spec/gnu/mktemp-invocation.md) |
-| GNU | `numfmt` | Convert numbers to and from human-readable form | — | [❌](spec/gnu/numfmt-invocation.md) |
+| GNU | `numfmt`* | Convert numbers to and from human-readable form | — | [✅](spec/gnu/numfmt-invocation.md) |
 | GNU | `nproc` | Print the number of processing units | — | [✅](spec/gnu/nproc-invocation.md) |
 | GNU | `printenv` | Print environment variables | — | [✅](spec/gnu/printenv-invocation.md) |
 | GNU | `seq` | Print a sequence of numbers | — | [✅](spec/gnu/seq-invocation.md) |
