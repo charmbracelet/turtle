@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"strings"
 	"testing"
@@ -88,22 +90,22 @@ func TestRunLegacyAlgorithms(t *testing.T) {
 			Want: "1219131554 3 abc.txt\n",
 		},
 		{
-			Name: "sysv pads its checksum and blocks",
+			Name: "sysv prints its checksum and blocks unpadded",
 			FS:   files,
 			Args: []string{"-a", "sysv", "abc.txt"},
-			Want: "00294     1 abc.txt\n",
+			Want: "294 1 abc.txt\n",
 		},
 		{
 			Name:  "sysv without a name",
 			Stdin: strings.NewReader("abc"),
 			Args:  []string{"-asysv"},
-			Want:  "00294     1\n",
+			Want:  "294 1\n",
 		},
 		{
 			Name:  "sysv rounds the blocks up",
 			Stdin: strings.NewReader(strings.Repeat("a", 513)),
 			Args:  []string{"-a", "sysv"},
-			Want:  "49761     2\n",
+			Want:  "49761 2\n",
 		},
 		{
 			Name: "bsd pads its checksum and blocks",
@@ -488,4 +490,77 @@ func TestCrc(t *testing.T) {
 
 func TestHelpVersion(t *testing.T) {
 	testutil.HelpVersion(t, New, "cksum", usage)
+}
+
+// errCut ends an input which is known to be shorter than it looks, with
+// io.EOF only in the chain of the error, so it is not the plain end of it.
+var errCut = fmt.Errorf("input cut short: %w", io.EOF)
+
+// cutReader hands out data and then fails with errCut, as the reader of an
+// input cut short reports the last of the bytes it has.
+type cutReader struct{ data string }
+
+// Read implements io.Reader.
+func (r cutReader) Read(p []byte) (int, error) {
+	return copy(p, r.data), errCut
+}
+
+// TestRunTruncatedEOF keeps an algorithm from printing the checksum of an
+// input which was not all read, whatever the line it would have taken.
+func TestRunTruncatedEOF(t *testing.T) {
+	want := "cksum: -: " + errCut.Error() + "\n"
+
+	tests := []testutil.Case{
+		{
+			Name:     "crc",
+			Args:     []string{"-"},
+			Stdin:    cutReader{data: "abc"},
+			WantErr:  want,
+			WantExit: 1,
+		},
+		{
+			Name:     "crc32b",
+			Args:     []string{"-a", "crc32b", "-"},
+			Stdin:    cutReader{data: "abc"},
+			WantErr:  want,
+			WantExit: 1,
+		},
+		{
+			Name:     "sysv",
+			Args:     []string{"-a", "sysv", "-"},
+			Stdin:    cutReader{data: "abc"},
+			WantErr:  want,
+			WantExit: 1,
+		},
+		{
+			Name:     "bsd",
+			Args:     []string{"-a", "bsd", "-"},
+			Stdin:    cutReader{data: "abc"},
+			WantErr:  want,
+			WantExit: 1,
+		},
+		{
+			Name:     "md5",
+			Args:     []string{"-a", "md5", "-"},
+			Stdin:    cutReader{data: "abc"},
+			WantErr:  want,
+			WantExit: 1,
+		},
+		{
+			Name:     "crc without a byte read",
+			Args:     []string{"-"},
+			Stdin:    cutReader{},
+			WantErr:  want,
+			WantExit: 1,
+		},
+		{
+			Name:     "sysv without a byte read",
+			Args:     []string{"-a", "sysv", "-"},
+			Stdin:    cutReader{},
+			WantErr:  want,
+			WantExit: 1,
+		},
+	}
+
+	testutil.Run(t, New, tests)
 }
