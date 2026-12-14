@@ -135,7 +135,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | Foundational | `printf` | Format and print arguments | [✅](spec/posix/printf.md) | [✅](spec/gnu/printf-invocation.md) |
 | Foundational | `test` | Evaluate a conditional expression | [✅](spec/posix/test.md) | [✅](spec/gnu/test-invocation.md) |
 | Foundational | `expr`* | Evaluate an expression | [✅](spec/posix/expr.md) | [✅](spec/gnu/expr-invocation.md) |
-| Foundational | `bc` | Evaluate expressions from standard input | [❌](spec/posix/bc.md) | — |
+| Foundational | `bc`* | Evaluate expressions from standard input | [✅](spec/posix/bc.md) | — |
 | Foundational | `sleep` | Suspend execution for an interval | [✅](spec/posix/sleep.md) | [✅](spec/gnu/sleep-invocation.md) |
 | Filesystem | `touch` | Change file access and modification times | [✅](spec/posix/touch.md) | [✅](spec/gnu/touch-invocation.md) |
 | Filesystem | `chmod` | Change file permission modes | [✅](spec/posix/chmod.md) | [✅](spec/gnu/chmod-invocation.md) |

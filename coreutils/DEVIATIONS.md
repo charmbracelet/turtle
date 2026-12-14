@@ -1,5 +1,41 @@
 # Deviations
 
+### bc
+
+* Implements the POSIX language with the GNU `print`, `halt` and `limits`
+  statements added, and accepts `else` after a newline and `continue`, as
+  the historical bc does.
+* Leaves out the GNU `read()` and `printf` statements, and names longer than
+  the single letter the POSIX grammar gives to variables, arrays and
+  functions. Relational operators are accepted only in the conditions of
+  `if`, `while` and `for`, as the grammar keeps them there.
+* Limits `scale`, `obase`, the element count of an array and the length of a
+  string to 65536, the digits of a number and the exponent of a power to
+  1048576, and the digit characters of one numeric constant to 8388608,
+  which a longer literal exceeds with its own diagnostic. The `limits`
+  statement prints these figures, which are this implementation's own; the
+  GNU `limits` output names different quantities, and POSIX leaves the
+  statement unspecified.
+* Truncates the results of the math library at the scale register, as POSIX
+  asks of every inexact computation. The reference bc does not, and at scales
+  0 and 1 it prints values for some arguments which are neither the
+  truncated nor the rounded true result, such as `c(1)` as `.6` at scale 1
+  and `j(0,1)` as `1` at scale 0.
+* Computes a power over a guarded fixed-point form of its answer instead of
+  the exact power, which the scale rule truncates afterwards: a positive
+  exponent is proven against the guard the interval leaves, and a negative
+  one squares a reciprocal known only to a unit, so its last digit can sit
+  one low.
+* Keeps the scale an operator gives a zero result, so `scale=4; (1%1)+1`
+  prints `1.0000` where the reference prints `1` after dropping the scale of
+  the zero.
+* Exits with status 2 on an invalid program and status 1 when a program
+  fails while running, which POSIX leaves unspecified.
+* Executes each input item as soon as it is complete, reading its input a
+  line at a time, so an interactive invocation answers each line the moment
+  it is entered.
+* The `-l` option also takes its GNU long form, `--mathlib`.
+
 ### cat
 
 * Refuses to copy a file onto itself whenever the input's read position is
