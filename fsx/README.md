@@ -112,6 +112,8 @@ Three implementations are available:
   directory of the process.
 * `fsx.RootFS(root)` adapts an `os.Root`. Operations are confined to the root
   using `os.Root` semantics. The caller retains ownership and must close it.
+* `fsx.ReadOnlyFS(fs)` wraps any implementation making it read-only. All write
+  operations return an `fsx.ErrReadOnly`.
 * `fsx.MemoryFS` is an in-memory file system, meant mostly for writing tests of
   code that uses this package. Files are seeded with a map literal, like in
   `testing/fstest.MapFS`:
