@@ -88,7 +88,7 @@ package embeds it and extends it with write-like operations, keeping the read
 side fully compatible with the stdlib.
 
 * A superset interface of the Go's standard library's
-  [`io/fs.FS`](https://pkg.go.dev/io/fs#FS)
+  [`io/fs.FS`][io-fs-fs]
 * Extends the stdlib's interface to support write operations like: write,
   rename, remove, chmod, mkdir and others
 * Default implementations:
@@ -101,10 +101,12 @@ side fully compatible with the stdlib.
 go install charm.land/turtle/fsx@latest
 ```
 
-* `fsx.SystemFS(workingDir)`: use the system's FS
-* `fsx.RootFS(root)` wraps an `os.Root` making it compatible with `fsx.FS`
-* `fsx.MemoryFS`: an in-memory FS
-* `fsx.ReadOnlyFS`: wraps any implementation to make it read-only
+* [`fsx.SystemFS(workingDir)`][fsx-system-fs]: use the system's FS
+* [`fsx.RootFS(root)`][fsx-root-fs] wraps an [`os.Root`][osroot] making it
+  compatible with [`fsx.FS`][fsx-fs]
+* [`fsx.MemoryFS`][fsx-memory-fs]: an in-memory FS
+* [`fsx.ReadOnlyFS`][fsx-readonly-fs]: wraps any implementation to make it
+  read-only
 
 [Check out the full docs on the fsx module here](/coreutils/README.md).
 
@@ -145,3 +147,9 @@ Charm热爱开源 • Charm loves open source
 [crush]: https://github.com/charmbracelet/crush
 [task]: https://taskfile.dev
 [osroot]: https://pkg.go.dev/os#Root
+[io-fs-fs]: https://pkg.go.dev/io/fs#FS
+[fsx-fs]: https://pkg.go.dev/charm.land/turtle/fsx#FS
+[fsx-system-fs]: https://pkg.go.dev/charm.land/turtle/fsx#SystemFS
+[fsx-root-fs]: https://pkg.go.dev/charm.land/turtle/fsx#RootFS
+[fsx-memory-fs]: https://pkg.go.dev/charm.land/turtle/fsx#MemoryFS
+[fsx-readonly-fs]: https://pkg.go.dev/charm.land/turtle/fsx#ReadOnlyFS
