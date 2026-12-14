@@ -196,7 +196,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | System / Process | `ps` | Report process status | [❌](spec/posix/ps.md) | ❌ |
 | System / Process | `time`* | Time the execution of a command | [✅](spec/posix/time.md) | [✅](https://www.gnu.org/software/time/manual/time.html) |
 | System / Process | `timeout`* | Run a command with a time limit | [✅](spec/posix/timeout.md) | [✅](spec/gnu/timeout-invocation.md) |
-| System / Process | `tty` | Print the terminal on standard input | [❌](spec/posix/tty.md) | [❌](spec/gnu/tty-invocation.md) |
+| System / Process | `tty`* | Print the terminal on standard input | [✅](spec/posix/tty.md) | [✅](spec/gnu/tty-invocation.md) |
 | System / Process | `uname`* | Print system information | [✅](spec/posix/uname.md) | [✅](spec/gnu/uname-invocation.md) |
 | System / Process | `who` | Print who is logged in | [❌](spec/posix/who.md) | [❌](spec/gnu/who-invocation.md) |
 | Encoding / Archive | `iconv` | Convert text between character encodings | [❌](spec/posix/iconv.md) | ❌ |

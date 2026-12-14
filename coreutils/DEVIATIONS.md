@@ -455,6 +455,33 @@
   to one nanosecond, so it still times out, where GNU would keep a tiny
   positive interval.
 
+### tty
+
+* Tests the standard input with the runtime's terminal check, so an
+  in-memory input is never a terminal: it answers `not a tty` and exits
+  1. A terminal simulated through the `IsTerminal` hook behind a stream
+  with no recoverable name exits with GNU's status 4, and like GNU the
+  silent options check only the terminal, never the name.
+* Names the terminal without the C library's `ttyname`: by the link kept
+  for the descriptor under `/proc/self/fd` or `/dev/fd`, else by the
+  character-device entry under `/dev` or `/dev/pts` carrying its device
+  number, preferring the names that look like terminals, and failing
+  both by the name the file was opened with. The scan takes a candidate
+  on `ttyname`'s own rule, a character device carrying the descriptor's
+  device number, so an alias node of that device can be named; the
+  descriptor link and the opened label are kept only while their path
+  still leads to the descriptor's node, so a device removed or replaced
+  under an open descriptor, down to the kernel's deleted marker on the
+  link, falls through instead of printing a stale pathname.
+* Resolves the name by following the descriptor's links, so where an
+  alias of the node is what stands at the link, the alias is what gets
+  printed rather than the canonical path.
+* The status-4 diagnostic omits the errno string GNU appends to its
+  `ttyname error` message.
+* On Windows the utility always answers `not a tty` with status 1, even
+  for a console, since the platform exposes no pathname for one; status
+  4 never occurs there.
+
 ### uname
 
 * The processor type (`-p`) is never reported and prints `unknown` (as GNU
