@@ -202,8 +202,9 @@ packages already exist:
   the byte-offset operands of od and cmp.
 * `cmdutil`: the `Main` helper the `cmd/{prog}` main packages delegate to.
 * `ctxio`: I/O helpers that stop operations once a context is done.
-* `digest`: the behavior shared by the checksum utilities (cksum, md5sum,
-  the sha*sum family), which differ only in the algorithm.
+* `digest`: digest output and verification shared by md5sum, the sha*sum
+  family and shasum, plus the context-checked stream reader and the BSD and
+  System V 16-bit checksums shared by sum and cksum.
 * `diff`: the line diffing and the diff formats shared by diff and patch.
 * `durationparse`: the duration operands with the s/m/h/d suffixes shared by
   sleep and timeout, which differ only on how they treat infinity.

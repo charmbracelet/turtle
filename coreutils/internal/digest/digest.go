@@ -1,10 +1,7 @@
-// Package digest implements the behavior shared by the checksum utilities
-// md5sum, sha1sum and the sha*sum family. The utilities differ only in the
-// algorithm they use: the options they take, the lines they write and the
-// checksum files they verify are all the same. The algorithm itself is given
-// by each utility, so that only its hash lands in a build. The shasum
-// utility instead selects its algorithm with an -a option, as its Family
-// does.
+// Package digest provides shared checksum behavior: digest output and
+// verification for md5sum, sha1sum, the sha*sum family and shasum, plus the
+// context-checked stream reader and BSD/System V 16-bit checksums used by sum
+// and cksum.
 package digest
 
 import (
@@ -35,9 +32,33 @@ type Algorithm struct {
 	New func() hash.Hash
 }
 
-// chunkSize is how many bytes of an input are hashed at a time, which is also
+// chunkSize is how many bytes of an input are read at a time, which is also
 // how often the context is checked while reading.
 const chunkSize = 32 * 1024
+
+// Stream feeds every chunk of r to write, returning the number of bytes read
+// and checking ctx as it goes.
+func Stream(ctx context.Context, r io.Reader, write func([]byte)) (int64, error) {
+	var size int64
+	buf := make([]byte, chunkSize)
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		n, readErr := r.Read(buf)
+		write(buf[:n])
+		size += int64(n)
+		if readErr != nil {
+			// Only a plain io.EOF ends the input: an error which merely has it
+			// in its chain stands for input cut short, which must not pass for
+			// a checksum of everything there was.
+			if readErr == io.EOF {
+				return size, nil
+			}
+			return 0, readErr
+		}
+	}
+}
 
 // Run writes the digest of each operand to the standard output, or verifies
 // the checksum lines read from them when -c is given. The standard input is
@@ -103,20 +124,10 @@ func (a Algorithm) digests(ctx context.Context, rt *coreutils.Runtime, opts opti
 // digestStream returns the digest of r, holding it as long as ctx isn't done.
 func (a Algorithm) digestStream(ctx context.Context, r io.Reader) ([]byte, error) {
 	h := a.New()
-	buf := make([]byte, chunkSize)
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		n, err := r.Read(buf)
-		h.Write(buf[:n])
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return h.Sum(nil), nil
-			}
-			return nil, err
-		}
+	if _, err := Stream(ctx, r, func(b []byte) { h.Write(b) }); err != nil {
+		return nil, err
 	}
+	return h.Sum(nil), nil
 }
 
 // line returns the line the utility writes for the digest of a file name.

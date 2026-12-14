@@ -33,10 +33,6 @@ import (
 	"charm.land/turtle/coreutils/internal/stdopts"
 )
 
-// chunkSize is how many bytes of an input are read at a time, which is also
-// how often the context is checked while reading.
-const chunkSize = 32 * 1024
-
 // Prog is the cksum core utility.
 type Prog struct {
 	*coreutils.Runtime
@@ -261,11 +257,12 @@ type algorithm struct {
 	digest *digest.Algorithm
 
 	// legacySum returns the checksum of r and the number printed as its
-	// size, which is the byte count or the block count of sum.
+	// size, which is the byte count of the algorithms of cksum or the block
+	// count of the ones of sum.
 	legacySum func(ctx context.Context, r io.Reader) (uint32, uint64, error)
 
 	// padded tells whether the legacy output pads the checksum to five
-	// digits and the size to five columns, as sum does.
+	// digits and the size to five columns, as the BSD one does.
 	padded bool
 }
 
@@ -294,11 +291,11 @@ func (a algorithm) line(ctx context.Context, r io.Reader, o options, name string
 		}
 		s = a.legacyLine(sum, size, name, unnamed)
 	} else {
-		d, _, err := hashStream(ctx, r, a.digest.New())
-		if err != nil {
+		h := a.digest.New()
+		if _, err := digest.Stream(ctx, r, func(b []byte) { h.Write(b) }); err != nil {
 			return "", err
 		}
-		s = a.digestLine(o, name, d)
+		s = a.digestLine(o, name, h.Sum(nil))
 	}
 	if o.zero {
 		return s + "\x00", nil
@@ -353,53 +350,11 @@ func (a algorithm) digestLine(o options, name string, d []byte) string {
 	return b.String()
 }
 
-// hashStream returns the digest of r, reading it in chunks so that the
-// context is checked while it runs.
-func hashStream(ctx context.Context, r io.Reader, h hash.Hash) ([]byte, int64, error) {
-	var size int64
-	buf := make([]byte, chunkSize)
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, 0, err
-		}
-		n, readErr := r.Read(buf)
-		h.Write(buf[:n])
-		size += int64(n)
-		if readErr != nil {
-			if readErr != io.EOF {
-				return nil, 0, readErr
-			}
-			return h.Sum(nil), size, nil
-		}
-	}
-}
-
-// stream feeds every chunk of r to write, returning the number of bytes it
-// read, checking the context as it goes.
-func stream(ctx context.Context, r io.Reader, write func([]byte)) (int64, error) {
-	var size int64
-	buf := make([]byte, chunkSize)
-	for {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		n, readErr := r.Read(buf)
-		write(buf[:n])
-		size += int64(n)
-		if readErr != nil {
-			if readErr != io.EOF {
-				return 0, readErr
-			}
-			return size, nil
-		}
-	}
-}
-
 // algorithms maps the values of the -a option to the algorithms they
 // select. The sha2 and sha3 entries are resolved from --length instead.
 var algorithms = map[string]algorithm{
-	"sysv":   {name: "sysv", legacySum: sysvSum, padded: true},
-	"bsd":    {name: "bsd", legacySum: bsdSum, padded: true},
+	"sysv":   {name: "sysv", legacySum: blockSum(digest.SysV), padded: digest.SysV.Padded},
+	"bsd":    {name: "bsd", legacySum: blockSum(digest.BSD), padded: digest.BSD.Padded},
 	"crc":    {name: "crc", legacySum: crcSum},
 	"crc32b": {name: "crc32b", legacySum: crc32bSum},
 	"md5":    {name: "md5", digest: &digest.Algorithm{Tag: "MD5", New: md5.New}},
@@ -410,11 +365,23 @@ var algorithms = map[string]algorithm{
 	"sha512": {name: "sha512", digest: &digest.Algorithm{Tag: "SHA512", New: sha512.New}},
 }
 
+// blockSum returns the checksum of r and the number of blocks of the legacy
+// algorithm a, which is the size its output prints next to the checksum.
+func blockSum(a digest.Legacy) func(ctx context.Context, r io.Reader) (uint32, uint64, error) {
+	return func(ctx context.Context, r io.Reader) (uint32, uint64, error) {
+		s, size, err := a.Sum(ctx, r)
+		if err != nil {
+			return 0, 0, err
+		}
+		return s, a.Blocks(size), nil
+	}
+}
+
 // crcSum returns the checksum of r and its byte count, as the algorithm of
 // the cksum specification computes them.
 func crcSum(ctx context.Context, r io.Reader) (uint32, uint64, error) {
 	var c crc
-	size, err := stream(ctx, r, c.write)
+	size, err := digest.Stream(ctx, r, c.write)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -426,44 +393,11 @@ func crcSum(ctx context.Context, r io.Reader) (uint32, uint64, error) {
 // of the IEEE 802.3 standard computes it.
 func crc32bSum(ctx context.Context, r io.Reader) (uint32, uint64, error) {
 	c := crc32.NewIEEE()
-	size, err := stream(ctx, r, func(b []byte) { c.Write(b) })
+	size, err := digest.Stream(ctx, r, func(b []byte) { c.Write(b) })
 	if err != nil {
 		return 0, 0, err
 	}
 	return c.Sum32(), uint64(size), nil
-}
-
-// sysvSum returns the checksum of r and its block count, as the System V
-// sum computes them.
-func sysvSum(ctx context.Context, r io.Reader) (uint32, uint64, error) {
-	var sum uint32
-	size, err := stream(ctx, r, func(b []byte) {
-		for _, x := range b {
-			sum += uint32(x)
-		}
-	})
-	if err != nil {
-		return 0, 0, err
-	}
-	sum = (sum & 0xffff) + (sum >> 16)
-	sum = (sum & 0xffff) + (sum >> 16)
-	return sum, uint64((size + 511) / 512), nil
-}
-
-// bsdSum returns the checksum of r and its block count, as the BSD sum
-// computes them.
-func bsdSum(ctx context.Context, r io.Reader) (uint32, uint64, error) {
-	var sum uint32
-	size, err := stream(ctx, r, func(b []byte) {
-		for _, x := range b {
-			sum = (sum>>1 | (sum&1)<<15) + uint32(x)
-			sum &= 0xffff
-		}
-	})
-	if err != nil {
-		return 0, 0, err
-	}
-	return sum, uint64((size + 1023) / 1024), nil
 }
 
 // crc holds the checksum of a stream, as the algorithm of the cksum
