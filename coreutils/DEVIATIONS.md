@@ -211,6 +211,54 @@
   note that it be ignored, since the isolated runtime exposes no login
   session to query.
 
+### look
+
+* Follows the util-linux manual page, with the BSD options that agree
+  with it: there is no POSIX or GNU specification for this utility.
+* Reads the dictionary through the runtime's file system and environment,
+  so `WORDLIST` and `/usr/share/dict/words` come from the isolated state
+  and not from the host on its own.
+* Leaves out `-a` and its alternative dictionary, `/usr/share/dict/web2`,
+  although util-linux documents the option and the BSD look accepts it,
+  there without effect: it is refused as an invalid option, because only
+  one dictionary path is consulted. A `WORDLIST` which is set but cannot
+  be read is an error as well, where util-linux falls back to the
+  built-in path.
+* The built-in path is the rooted `/usr/share/dict/words`, so where it
+  lands is up to the file system: the system one uses an absolute name as
+  given even when it works in a base directory, so it can reach the host
+  dictionary, and a memory one takes no rooted name, which makes the run
+  fail with `look: /usr/share/dict/words: invalid argument`.
+* Compares the lines in the byte-wise collation this project's `sort`
+  uses, decoded as UTF-8: `-d` keeps the blanks and the letters and
+  digits of the Unicode tables, where the C tools use the `isalnum` and
+  `isblank` of the current locale, and `-f` folds the lower case to upper
+  case as `sort -f` does, where the C tools fold to the lower case of the
+  locale.
+* A line matches when its comparison form begins with the one of the
+  string, so `-t` shortens only the string and never the lines, as in
+  util-linux. Under `-d` the terminator is no character of the comparison
+  either, which is why `-d -t: id:99` prints the `idx:1` line that
+  util-linux prints and the BSD look, which ends a match at a word
+  boundary, does not.
+* Takes the operand of `-t` as one character, and refuses a longer one or
+  a byte which is no valid encoding with status 2, as the BSD utility
+  does, where util-linux silently takes the first byte. A search string
+  which is no valid UTF-8 is not refused: an invalid byte stands as the
+  replacement character and ends the cut after itself, so such an
+  operand gives matches where the BSD look reports `Illegal byte
+  sequence` and exits.
+* Errors exit 2, taken deliberately: the manual gives 1 to "no line
+  found" and more than 1 to an error, where util-linux exits 1 for a file
+  it cannot open.
+* Options must come before the operands, as in the BSD usage, where
+  util-linux permutes them after it.
+* The file operand is always a path: `-` names a file rather than the
+  standard input, and one file is taken, where both tools search several.
+* The file is read whole and searched in memory, where the C tools map
+  it, and a final line without its newline is printed with one, as the
+  BSD look does, where util-linux writes it unterminated.
+
 ### ls
 
 * Doesn't implement the color output (`--color`, with the `LS_COLORS` setup

@@ -235,7 +235,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | GNU | `whoami`* | Print the effective user name | — | [✅](spec/gnu/whoami-invocation.md) |
 | GNU | `yes` | Print a string repeatedly | — | [✅](spec/gnu/yes-invocation.md) |
 | Extra | `curl` | Transfer files from and to URLs | — | [❌](https://curl.se/docs/manpage.html) |
-| Extra | `look` | Display lines beginning with a given string | — | [❌](https://manpages.debian.org/bookworm/bsdextrautils/look.1.en.html) |
+| Extra | `look`* | Display lines beginning with a given string | — | [✅](https://manpages.debian.org/bookworm/bsdextrautils/look.1.en.html) |
 | Extra | `shasum`* | Print or check SHA checksums | — | [✅](https://perldoc.perl.org/shasum) |
 | Extra | `unzip`* | Extract files from ZIP archives | — | [✅](https://manpages.debian.org/bookworm/unzip/unzip.1.en.html) |
 | Extra | `wget` | Download files over HTTP and FTP | — | [❌](https://www.gnu.org/software/wget/manual/wget.html) |
