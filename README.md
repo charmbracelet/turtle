@@ -53,10 +53,29 @@ Run `task bin` to compile the binaries locally on `./bin`, or import on your Go
 app like this:
 
 ```bash
-go install charm.land/turtle/coreutils@latest
+go get charm.land/turtle/coreutils@latest
 ```
 
 Check out [the full coreutils module](/coreutils/README.md).
+
+### [TurtleBox](/coreutils/README.md#turtlebox)
+
+`cmd/turtlebox` bundles every utility into a single 10MB-ish binary.
+It's shipped as part of the release, but you can also install with:
+
+```bash
+go install charm.land/turtle/coreutils/cmd/turtlebox@latest
+```
+
+You can use it directly by calling `turtlebox {prog} {args...}`.
+
+```bash
+# Call "ls" utility
+turtlebox ls -l
+```
+
+It also offers `--install` to create links for you.
+For the full docs, [see this TurtleBox section](/coreutils/README.md#turtlebox).
 
 ## [charm.land/turtle/shcoreutils](/shcoreutils/README.md)
 

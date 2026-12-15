@@ -63,11 +63,59 @@ setting `FS` to an [`fsx.MemoryFS`](/fsx/README.md) and providing any desired
 standard streams, working directory or environment. Utilities use the state in
 their runtime, so no process-wide changes are needed.
 
+## TurtleBox
+
+`cmd/turtlebox` bundles every utility into a single 10MB-ish binary.
+It's shipped as part of the release, but you can also install with:
+
+```bash
+go install charm.land/turtle/coreutils/cmd/turtlebox@latest
+```
+
+You can use it directly by calling `turtlebox {prog} {args...}`.
+
+```bash
+# List available utilities
+turtlebox --list
+
+# Call "ls" utility
+turtlebox ls -l
+```
+
+TurtleBox can also install links for you with `--install`. By default it
+creates them in the directory where `turtlebox` is located, but you can
+override that with an argument.
+
+```bash
+# Create links in the local "bin" directory
+turtlebox --install ./bin
+
+# Uninstall them
+turtlebox --uninstall ./bin
+```
+
+> [!NOTE]
+> On Windows, TurtleBox creates hard links by default instead of symlinks,
+> but you can have symlinks with `-s`.
+
+Aliases also work if you prefer them, but heads up that they're only
+available in your shell, not to other programs.
+
+```bash
+alias ls='turtlebox ls'
+```
+
+Utilities that run other programs, like `xargs`, `env` and `find -exec`,
+resolve the bundled implementations first, so `turtlebox xargs cat` works
+without any link on the `PATH`. Everything else falls back to the system
+`PATH`.
+
 ## Structure
 
 * `charm.land/turtle/coreutils`: base program interface and other types
 * `charm.land/turtle/coreutils/cmd/*`: `main` packages; compile to to get the
   binary (`task bin` compiles them all on `./bin`)
+* `charm.land/turtle/coreutils/registry`: a registry of all the utilities
 * `charm.land/turtle/coreutils/programs/*`: importable packages for each utility
 * `charm.land/turtle/coreutils/internal/*`: where shared code lives
 
