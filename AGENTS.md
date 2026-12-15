@@ -135,6 +135,12 @@ Code style guidelines:
 * `main` packages should delegate to `cmdutil.Main` from
   `charm.land/turtle/coreutils/internal/cmdutil`, which builds the `Runtime`,
   runs the utility and maps errors to exit statuses.
+* `cmd/turtlebox` is the exception: it delegates to `cmdutil.MainAll`, which
+  hands the whole argument vector to `programs/turtlebox`, the multi-call
+  binary which bundles every utility of `registry.All` and runs the one named
+  by `os.Args[0]`. A new utility must be added to `registry.All` too, which
+  `programs/turtlebox` also uses to run the programs other utilities invoke
+  in-process, before the system `PATH` is tried.
 * The implementation of a coreutil should be a `Prog` struct with at least
   `Runtime` as one of the fields. It should have a `{package}.New` function
   respecting the `charm.land/turtle/coreutils.NewFunc` signature to return `Prog`.
@@ -200,7 +206,8 @@ packages already exist:
   escape, range and delimiter rules, so it does not use this package.
 * `cnum`: the C integer constant scanning (hex and octal prefixes) shared by
   the byte-offset operands of od and cmp.
-* `cmdutil`: the `Main` helper the `cmd/{prog}` main packages delegate to.
+* `cmdutil`: the `Main` helper the `cmd/{prog}` main packages delegate to, and
+  the `MainAll` entry of the multi-call binary.
 * `ctxio`: I/O helpers that stop operations once a context is done.
 * `digest`: digest output and verification shared by md5sum, the sha*sum
   family and shasum, plus the context-checked stream reader and the BSD and

@@ -86,6 +86,15 @@ tasks:
         vars:
           PROG: '{{.ITEM}}'
 
+  bin:links:
+    desc: Build turtlebox and link every utility in bin/ to it
+    cmds:
+      - mkdir -p bin
+      - task: build
+        vars:
+          PROG: turtlebox
+      - ./bin/turtlebox{{exeExt}} --install --force bin
+
   build:
     internal: true
     dir: coreutils
