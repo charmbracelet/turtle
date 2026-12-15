@@ -12,20 +12,21 @@
 * Limits `scale`, `obase`, the element count of an array and the length of a
   string to 65536, the digits of a number and the exponent of a power to
   1048576, and the digit characters of one numeric constant to 8388608,
-  which a longer literal exceeds with its own diagnostic. The `limits`
-  statement prints these figures, which are this implementation's own; the
-  GNU `limits` output names different quantities, and POSIX leaves the
-  statement unspecified.
+  which it reports as `number literal longer than 8388608 digits`. The
+  `limits` statement prints these figures, which are this implementation's
+  own; the GNU `limits` output names different quantities, and POSIX leaves
+  the statement unspecified.
 * Truncates the results of the math library at the scale register, as POSIX
   asks of every inexact computation. The reference bc does not, and at scales
   0 and 1 it prints values for some arguments which are neither the
   truncated nor the rounded true result, such as `c(1)` as `.6` at scale 1
   and `j(0,1)` as `1` at scale 0.
-* Computes a power over a guarded fixed-point form of its answer instead of
-  the exact power, which the scale rule truncates afterwards: a positive
-  exponent is proven against the guard the interval leaves, and a negative
-  one squares a reciprocal known only to a unit, so its last digit can sit
-  one low.
+* A power raises a fixed-point form of the base sized to its own answer
+  rather than to the exact power, which POSIX's scale rule truncates after
+  the fact. Positive exponents prove their digits against the interval the
+  guard leaves, so they always give the exact truncated result; a negative
+  exponent squares a reciprocal it can only approximate, so its result may
+  come out one unit low in its last digit.
 * Keeps the scale an operator gives a zero result, so `scale=4; (1%1)+1`
   prints `1.0000` where the reference prints `1` after dropping the scale of
   the zero.

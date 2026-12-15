@@ -1913,6 +1913,76 @@ func TestPowerReference(t *testing.T) {
 	testutil.Run(t, New, tests)
 }
 
+// TestSqrtReference pins the root of long fractions, the shape where the
+// radicand is shifted up to the result scale. That guard bounds the shifted
+// radicand, which is always about twice as wide as the root, so it can only
+// fire when the root itself is past the digit cap. The figures are the ones
+// the reference bc gives.
+func TestSqrtReference(t *testing.T) {
+	tests := []testutil.Case{
+		{
+			Name:  "roots at a small scale",
+			Stdin: program("scale=2\nsqrt(0.25)\nsqrt(2)\n"),
+			Want:  ".50\n1.41\n",
+		},
+		{
+			Name:  "a root at forty digits",
+			Stdin: program("scale=40\nsqrt(2)\n"),
+			Want:  "1.4142135623730950488016887242096980785696\n",
+		},
+		{
+			Name:  "a root of a fraction of leading zeros",
+			Stdin: program("scale=20\nsqrt(0." + strings.Repeat("0", 19) + "1)\n"),
+			Want:  ".00000000010000000000\n",
+		},
+		{
+			Name:  "the widest scale the register allows",
+			Stdin: program("scale=65536\nlength(sqrt(2))\n"),
+			Want:  "65537\n",
+		},
+		{
+			Name:  "a root of a long fraction",
+			Stdin: program("scale=0\na=0." + strings.Repeat("9", 20000) + "\nlength(sqrt(a))\n"),
+			Want:  "20000\n",
+		},
+		{
+			Name:  "a root of a fraction with a whole part",
+			Stdin: program("scale=0\na=1." + strings.Repeat("9", 20000) + "\nlength(sqrt(a))\n"),
+			Want:  "20001\n",
+		},
+		{
+			Name:  "a root of a wider fraction",
+			Stdin: program("scale=0\na=0." + strings.Repeat("9", 100000) + "\nlength(sqrt(a))\n"),
+			Want:  "100000\n",
+		},
+	}
+	testutil.Run(t, New, tests)
+
+	// The shape reported by the review, and the fraction that fills the digit
+	// cap exactly, both of which take a second or more.
+	t.Run("the reported shape", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("a five hundred thousand digit root takes a second")
+		}
+		testutil.Once(t, New, testutil.Case{
+			Name:  "a root of 524289 nines",
+			Stdin: program("scale=0\na=0." + strings.Repeat("9", 524289) + "\nlength(sqrt(a))\n"),
+			Want:  "524289\n",
+		})
+	})
+
+	t.Run("a root of a fraction filling the cap", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("a million digit root takes a few seconds")
+		}
+		testutil.Once(t, New, testutil.Case{
+			Name:  "a root at the cap",
+			Stdin: program("scale=0\na=0." + strings.Repeat("9", maxDigits) + "\nlength(sqrt(a))\n"),
+			Want:  "1048576\n",
+		})
+	})
+}
+
 func TestStringLimit(t *testing.T) {
 	tests := []testutil.Case{
 		{
@@ -2577,7 +2647,7 @@ func TestUsageText(t *testing.T) {
 	if !strings.HasSuffix(usage, stdopts.Tail) {
 		t.Error("usage does not end with the standard options")
 	}
-	for _, line := range strings.Split(usage, "\n") {
+	for line := range strings.SplitSeq(usage, "\n") {
 		if len(line) > 80 {
 			t.Errorf("usage line over 80 columns: %q", line)
 		}
