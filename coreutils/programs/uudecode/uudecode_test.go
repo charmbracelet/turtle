@@ -1,6 +1,7 @@
 package uudecode
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -480,5 +481,42 @@ func TestHelpVersion(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			testutil.Once(t, New, testutil.Case{Name: test.name, Args: test.args, Want: test.want})
 		})
+	}
+}
+
+func TestBodyReader(t *testing.T) {
+	long := strings.Repeat("QUJD", 2000)
+	tests := []struct {
+		name    string
+		in      string
+		want    string
+		wantErr error
+	}{
+		{"stops at the terminator", "QUJD\nREVG\n====\nrest\n", "QUJD\nREVG\n", io.EOF},
+		{"crlf terminator", "QUJD\r\n====\r\n", "QUJD\r\n", io.EOF},
+		{"terminator without newline", "QUJD\n====", "QUJD\n", io.EOF},
+		{"lines longer than the buffer", long + "\n====\n", long + "\n", io.EOF},
+		{"missing terminator", "QUJD\nREVG", "QUJD\n", io.ErrUnexpectedEOF},
+	}
+	for _, test := range tests {
+		for _, size := range []int{1, 3, 4096} {
+			t.Run(test.name, func(t *testing.T) {
+				r := &bodyReader{br: bufio.NewReader(strings.NewReader(test.in))}
+				var got []byte
+				p := make([]byte, size)
+				var err error
+				for {
+					var n int
+					n, err = r.Read(p)
+					got = append(got, p[:n]...)
+					if err != nil {
+						break
+					}
+				}
+				if string(got) != test.want || !errors.Is(err, test.wantErr) {
+					t.Errorf("Read() = %q, %v; want %q, %v", got, err, test.want, test.wantErr)
+				}
+			})
+		}
 	}
 }

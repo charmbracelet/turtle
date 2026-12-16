@@ -68,11 +68,13 @@ func TestEncodeSplitsLines(t *testing.T) {
 }
 
 func TestEncodeDecodeRoundTrip(t *testing.T) {
-	data := make([]byte, LineBytes*3+5)
+	chunk := LineBytes * 1024
+	data := make([]byte, 2*chunk+5)
 	for i := range data {
-		data[i] = byte(i)
+		data[i] = byte(i * 7)
 	}
-	for _, size := range []int{0, 1, 2, 3, 4, 5, LineBytes - 1, LineBytes, LineBytes + 1, len(data)} {
+	sizes := []int{0, 1, 2, 3, 4, 5, LineBytes - 1, LineBytes, LineBytes + 1, LineBytes*3 + 5, chunk - 1, chunk, chunk + 1, len(data)}
+	for _, size := range sizes {
 		t.Run("", func(t *testing.T) {
 			src := data[:size]
 
@@ -86,7 +88,7 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 				if len(line) == 0 {
 					continue
 				}
-				decoded, last, err := DecodeLine(line)
+				decoded, last, err := DecodeLine(nil, line)
 				if err != nil {
 					t.Fatalf("DecodeLine(%q) error = %v, want nil", line, err)
 				}
@@ -136,7 +138,7 @@ func TestDecodeLine(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got, last, err := DecodeLine([]byte(test.line))
+			got, last, err := DecodeLine(nil, []byte(test.line))
 			if test.wantErr {
 				if err == nil {
 					t.Errorf("DecodeLine(%q) error = nil, want an error", test.line)
@@ -202,6 +204,44 @@ func TestParseHeader(t *testing.T) {
 			}
 			if got != test.want {
 				t.Errorf("ParseHeader(%q) = %+v, want %+v", test.in, got, test.want)
+			}
+		})
+	}
+}
+
+func TestEncodeLines(t *testing.T) {
+	src := bytes.Repeat([]byte("abc"), LineBytes*1024)
+	out := new(bytes.Buffer)
+	if err := Encode(t.Context(), out, bytes.NewReader(src)); err != nil {
+		t.Fatalf("Encode() error = %v, want nil", err)
+	}
+	for line := range bytes.SplitSeq(bytes.TrimSuffix(out.Bytes(), []byte("\n")), []byte("\n")) {
+		if len(line) != 61 {
+			t.Fatalf("line %q has %d characters, want 61", line, len(line))
+		}
+	}
+}
+
+func TestDecodeLineAppend(t *testing.T) {
+	tests := []struct {
+		name string
+		dst  string
+		line string
+		want string
+		last bool
+	}{
+		{"appends to dst", "ab", "#8V%T", "abcat", false},
+		{"terminator keeps dst", "ab", "`", "ab", true},
+		{"empty dst", "", "%:&5L;&\\`", "hello", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, last, err := DecodeLine([]byte(test.dst), []byte(test.line))
+			if err != nil {
+				t.Fatalf("DecodeLine(%q) error = %v, want nil", test.line, err)
+			}
+			if string(got) != test.want || last != test.last {
+				t.Errorf("DecodeLine(%q) = %q, %t; want %q, %t", test.line, got, last, test.want, test.last)
 			}
 		})
 	}

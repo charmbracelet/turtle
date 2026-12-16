@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/testutil"
@@ -406,5 +407,38 @@ func TestStoreNameHeaderFailure(t *testing.T) {
 	}
 	if _, ok := fsys["a"]; ok {
 		t.Error("a: want no output file")
+	}
+}
+
+func TestCompressCount(t *testing.T) {
+	data := bytes.Repeat([]byte("some text to compress, "), 20000)
+	tests := []struct {
+		name string
+		src  []byte
+	}{
+		{"empty", nil},
+		{"small", []byte("hello\n")},
+		{"larger than the buffer", data},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := &run{opts: Options{Prog: "gzip", Algorithm: Gzip, Level: -1}}
+			out := new(bytes.Buffer)
+			n, err := r.compress(t.Context(), out, bytes.NewReader(test.src), "", time.Time{})
+			if err != nil {
+				t.Fatalf("compress() error = %v, want nil", err)
+			}
+			if n != int64(out.Len()) {
+				t.Errorf("compress() = %d, want %d", n, out.Len())
+			}
+			zr, err := gzip.NewReader(out)
+			if err != nil {
+				t.Fatalf("gzip.NewReader() error = %v", err)
+			}
+			got, err := io.ReadAll(zr)
+			if err != nil || !bytes.Equal(got, test.src) {
+				t.Errorf("round trip = %d bytes, %v; want %d bytes", len(got), err, len(test.src))
+			}
+		})
 	}
 }

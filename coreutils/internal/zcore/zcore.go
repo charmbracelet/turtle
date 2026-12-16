@@ -7,6 +7,7 @@
 package zcore
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -522,7 +523,9 @@ func (r *run) decompressNames(operand string) (in, out string, err error) {
 // unless -n is given, and when there is no file to name.
 func (r *run) compress(ctx context.Context, dst io.Writer, src io.Reader, name string, mtime time.Time) (int64, error) {
 	counter := &countingWriter{w: dst}
-	writer, err := gzipWriter(counter, r.opts.Level)
+	// flate writes in small pieces, so they're gathered before reaching dst.
+	buf := bufio.NewWriterSize(counter, 64*1024)
+	writer, err := gzipWriter(buf, r.opts.Level)
 	if err != nil {
 		return 0, err
 	}
@@ -533,6 +536,9 @@ func (r *run) compress(ctx context.Context, dst io.Writer, src io.Reader, name s
 	_, err = copyCtx(ctx, writer, src)
 	if cerr := writer.Close(); err == nil {
 		err = cerr
+	}
+	if ferr := buf.Flush(); err == nil {
+		err = ferr
 	}
 	return counter.n, err
 }

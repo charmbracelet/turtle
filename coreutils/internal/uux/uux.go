@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"slices"
 	"strings"
 )
 
@@ -28,14 +29,22 @@ const Base64Wrap = 76
 // Reading is interrupted when ctx is done, and the context error is
 // returned.
 func Encode(ctx context.Context, w io.Writer, r io.Reader) error {
-	src := make([]byte, LineBytes)
+	// Many lines are read and written at a time.
+	src := make([]byte, LineBytes*1024)
+	var dst []byte
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		n, err := io.ReadFull(r, src)
 		if n > 0 {
-			if werr := encodeLine(w, src[:n]); werr != nil {
+			dst = dst[:0]
+			for data := src[:n]; len(data) > 0; {
+				m := min(LineBytes, len(data))
+				dst = appendLine(dst, data[:m])
+				data = data[m:]
+			}
+			if _, werr := w.Write(dst); werr != nil {
 				return werr
 			}
 		}
@@ -48,9 +57,8 @@ func Encode(ctx context.Context, w io.Writer, r io.Reader) error {
 	}
 }
 
-// encodeLine writes a single line holding the historical encoding of data.
-func encodeLine(w io.Writer, data []byte) error {
-	line := make([]byte, 0, 2+(len(data)+2)/3*4)
+// appendLine appends a single line holding the historical encoding of data.
+func appendLine(line, data []byte) []byte {
 	line = append(line, encode(len(data)))
 	for i := 0; i < len(data); i += 3 {
 		var b, c byte
@@ -69,43 +77,41 @@ func encodeLine(w io.Writer, data []byte) error {
 			encode(int(v)),
 		)
 	}
-	line = append(line, '\n')
-	_, err := w.Write(line)
-	return err
+	return append(line, '\n')
 }
 
 // DecodeLine decodes a single line of the historical encoding, without its
-// trailing newline. It returns the decoded bytes, and whether the line is
-// the terminator: one holding a single character which decodes to zero,
-// like "`" or " ". Both '`' and <space> are accepted as a zero value, as
-// some encoders emit one and some the other. Every character must be in the
-// format's alphabet, and lines announcing more than LineBytes bytes are
-// invalid.
-func DecodeLine(line []byte) ([]byte, bool, error) {
+// trailing newline, appending the decoded bytes to dst. It returns the
+// extended slice, and whether the line is the terminator: one holding a
+// single character which decodes to zero, like "`" or " ". Both '`' and
+// <space> are accepted as a zero value, as some encoders emit one and some
+// the other. Every character must be in the format's alphabet, and lines
+// announcing more than LineBytes bytes are invalid.
+func DecodeLine(dst, line []byte) ([]byte, bool, error) {
 	if len(line) == 0 {
-		return nil, false, errors.New("short line")
+		return dst, false, errors.New("short line")
 	}
 	for _, c := range line {
 		if !valid(c) {
-			return nil, false, errors.New("invalid character")
+			return dst, false, errors.New("invalid character")
 		}
 	}
 	n := int(decode(line[0]))
 	if n == 0 {
 		if len(line) != 1 {
-			return nil, false, errors.New("invalid terminator")
+			return dst, false, errors.New("invalid terminator")
 		}
-		return nil, true, nil
+		return dst, true, nil
 	}
 	if n > LineBytes {
-		return nil, false, errors.New("invalid line length")
+		return dst, false, errors.New("invalid line length")
 	}
 	chars := (n + 2) / 3 * 4
 	if len(line) != 1+chars {
-		return nil, false, errors.New("invalid line length")
+		return dst, false, errors.New("invalid line length")
 	}
 	line = line[1:]
-	out := make([]byte, 0, n)
+	out := slices.Grow(dst, chars/4*3)
 	for i := 0; i < chars; i += 4 {
 		v := uint32(decode(line[i]))<<18 |
 			uint32(decode(line[i+1]))<<12 |
@@ -113,7 +119,7 @@ func DecodeLine(line []byte) ([]byte, bool, error) {
 			uint32(decode(line[i+3]))
 		out = append(out, byte(v>>16), byte(v>>8), byte(v))
 	}
-	return out[:n], false, nil
+	return out[:len(dst)+n], false, nil
 }
 
 // encode maps a six-bit value to its encoded character: the value shifted by

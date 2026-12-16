@@ -8,18 +8,20 @@ package uudecode
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
-	"strings"
+	"slices"
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/basex"
 	"charm.land/turtle/coreutils/internal/filemode"
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/uux"
@@ -107,13 +109,13 @@ func (p *Prog) decode(ctx context.Context, br *bufio.Reader, in input.Input, out
 		return &coreutils.ExitError{Code: 1}
 	}
 
-	w, done, err := p.output(name, mode)
+	w, err := p.output(name, mode)
 	if err != nil {
 		stdopts.Errorf(p.Runtime, "uudecode", "%s: %v", name, patherr.Unwrap(err))
 		return &coreutils.ExitError{Code: 1, Err: err}
 	}
 	err = p.decodeBody(ctx, br, w, header.Base64)
-	if cerr := done(); err == nil {
+	if cerr := w.Close(); err == nil {
 		err = cerr
 	}
 	switch {
@@ -141,21 +143,24 @@ func (p *Prog) decodeBody(ctx context.Context, br *bufio.Reader, w io.Writer, ba
 	if base64 {
 		return basex.Base64.Decode(ctx, w, &bodyReader{br: br}, true)
 	}
+	var data []byte
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		line, err := br.ReadString('\n')
+		line, err := readLine(br)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
 		trimmed := trimLine(line)
-		if trimmed == "" || trimmed == "end" {
+		if len(trimmed) == 0 || string(trimmed) == "end" {
 			// POSIX requires a line holding only a space or backquote
 			// before the end line, and no empty lines in between.
 			return errInvalidInput
 		}
-		data, last, derr := uux.DecodeLine([]byte(trimmed))
+		var last bool
+		var derr error
+		data, last, derr = uux.DecodeLine(data[:0], trimmed)
 		if derr != nil {
 			return errInvalidInput
 		}
@@ -170,6 +175,21 @@ func (p *Prog) decodeBody(ctx context.Context, br *bufio.Reader, w io.Writer, ba
 	}
 }
 
+// readLine reads a line from br, newline included. The returned slice is
+// only valid until the next read, unless the line outgrows the buffer of br.
+func readLine(br *bufio.Reader) ([]byte, error) {
+	line, err := br.ReadSlice('\n')
+	if !errors.Is(err, bufio.ErrBufferFull) {
+		return line, err
+	}
+	long := slices.Clone(line)
+	for errors.Is(err, bufio.ErrBufferFull) {
+		line, err = br.ReadSlice('\n')
+		long = append(long, line...)
+	}
+	return long, err
+}
+
 // scanHeader reads lines from br until the "begin" line of an uuencode
 // output shows up, skipping over any leading text.
 func scanHeader(ctx context.Context, br *bufio.Reader) (uux.Header, error) {
@@ -177,8 +197,8 @@ func scanHeader(ctx context.Context, br *bufio.Reader) (uux.Header, error) {
 		if err := ctx.Err(); err != nil {
 			return uux.Header{}, err
 		}
-		line, err := br.ReadString('\n')
-		if header, ok := uux.ParseHeader(trimLine(line)); ok {
+		line, err := readLine(br)
+		if header, ok := uux.ParseHeader(string(trimLine(line))); ok {
 			return header, nil
 		}
 		if err != nil {
@@ -195,31 +215,24 @@ func scanHeader(ctx context.Context, br *bufio.Reader) (uux.Header, error) {
 
 // output returns the writer the decoded file is written to: the standard
 // output when the pathname is one of the magic cookies, or a recreated file
-// otherwise. The returned func closes the file, setting its mode bits, which
-// POSIX demands not to be treated as an error when it fails.
-func (p *Prog) output(name string, mode fs.FileMode) (*errWriter, func() error, error) {
+// otherwise.
+func (p *Prog) output(name string, mode fs.FileMode) (*errWriter, error) {
 	if name == "-" || name == "/dev/stdout" {
 		if p.Stdout == nil {
-			return nil, nil, errors.New("no standard output available")
+			return nil, errors.New("no standard output available")
 		}
-		return &errWriter{w: p.Stdout}, func() error { return nil }, nil
+		return &errWriter{w: output.Stdout(p.Runtime, "uudecode")}, nil
 	}
 	if p.FS == nil {
-		return nil, nil, errors.New("no file system available")
+		return nil, errors.New("no file system available")
 	}
 	path := p.FsName(name)
 	f, err := p.FS.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	done := func() error {
-		err := f.Close()
-		if err == nil {
-			_ = p.FS.Chmod(path, mode)
-		}
-		return err
-	}
-	return &errWriter{w: f}, done, nil
+	chmod := func() { _ = p.FS.Chmod(path, mode) }
+	return &errWriter{w: output.Open(p.Runtime, "uudecode", f), chmod: chmod}, nil
 }
 
 // errNoBegin reports an input which ends before any "begin" line.
@@ -233,38 +246,44 @@ var errInvalidInput = errors.New("invalid input")
 // reported as an unexpected EOF.
 type bodyReader struct {
 	br   *bufio.Reader
-	line string
-	done bool
+	rest []byte
+	err  error
 }
 
-// Read implements io.Reader.
+// Read implements io.Reader, filling p with as many lines as fit.
 func (r *bodyReader) Read(p []byte) (int, error) {
-	for len(r.line) == 0 {
-		if r.done {
-			return 0, io.EOF
-		}
-		line, err := r.br.ReadString('\n')
-		if trimLine(line) == "====" {
-			r.done = true
-			continue
+	n := copy(p, r.rest)
+	r.rest = r.rest[n:]
+	for n < len(p) && r.err == nil {
+		line, err := readLine(r.br)
+		if string(trimLine(line)) == "====" {
+			r.err = io.EOF
+			break
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				return 0, io.ErrUnexpectedEOF
+				err = io.ErrUnexpectedEOF
 			}
-			return 0, err
+			r.err = err
+			break
 		}
-		r.line = line
+		c := copy(p[n:], line)
+		n += c
+		if c < len(line) {
+			// p is full, so br isn't read again before rest is drained.
+			r.rest = line[c:]
+		}
 	}
-	n := copy(p, r.line)
-	r.line = r.line[n:]
-	return n, nil
+	if n > 0 {
+		return n, nil
+	}
+	return 0, r.err
 }
 
 // trimLine drops the newline which ends a line, accepting the CRLF ending
 // of Windows too.
-func trimLine(line string) string {
-	return strings.TrimRight(line, "\r\n")
+func trimLine(line []byte) []byte {
+	return bytes.TrimRight(line, "\r\n")
 }
 
 // longOptions maps the long options of uudecode to the short ones they
@@ -307,8 +326,9 @@ func parseFlags(args []string) (outfile *string, operands []string, err error) {
 // errWriter records the first write error, so a read error isn't mistaken
 // for one.
 type errWriter struct {
-	w   io.Writer
-	err error
+	w     *output.Writer
+	err   error
+	chmod func()
 }
 
 // Write implements io.Writer.
@@ -318,6 +338,23 @@ func (w *errWriter) Write(p []byte) (int, error) {
 		w.err = err
 	}
 	return n, err
+}
+
+// Close flushes the output, recording a failure as a write error, then
+// closes the file and sets its mode bits, which POSIX demands not to be
+// treated as an error when it fails.
+func (w *errWriter) Close() error {
+	err := w.w.Close()
+	if errors.As(err, new(*output.WriteError)) {
+		if w.err == nil {
+			w.err = err
+		}
+		return nil
+	}
+	if err == nil && w.chmod != nil {
+		w.chmod()
+	}
+	return err
 }
 
 var (

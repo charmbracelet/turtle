@@ -11,11 +11,11 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 )
@@ -107,27 +107,24 @@ func (c *Codec) Run(ctx context.Context, rt *coreutils.Runtime, args []string) e
 	}
 	defer r.Close()
 
+	w := output.Stdout(rt, c.Name)
 	if opts.decode {
-		err = c.Decode(ctx, rt.Stdout, r, opts.ignoreGarbage)
+		err = c.Decode(ctx, w, r, opts.ignoreGarbage)
 	} else {
-		err = c.Encode(ctx, rt.Stdout, r, opts.wrap)
+		err = c.Encode(ctx, w, r, opts.wrap)
 	}
 	switch {
-	case err == nil:
-		return nil
+	case err == nil, errors.As(err, new(*output.WriteError)):
 	case ctx.Err() != nil:
-		return ctx.Err()
+		err = ctx.Err()
 	case errors.Is(err, ErrInvalidInput):
-		stdopts.Errorf(rt, c.Name, "invalid input")
-		return &coreutils.ExitError{Code: 1}
+		w.Errorf("invalid input")
+		err = &coreutils.ExitError{Code: 1}
 	default:
-		if writeErr, ok := errors.AsType[*writeError](err); ok {
-			stdopts.Errorf(rt, c.Name, "write error: %v", writeErr.err)
-			return &coreutils.ExitError{Code: 1, Err: writeErr.err}
-		}
-		stdopts.Errorf(rt, c.Name, "%s: %v", in.Label(), patherr.Unwrap(err))
-		return &coreutils.ExitError{Code: 1, Err: err}
+		w.Errorf("%s: %v", in.Label(), patherr.Unwrap(err))
+		err = &coreutils.ExitError{Code: 1, Err: err}
 	}
+	return w.Finish(1, err)
 }
 
 // Encode writes the base-N encoding of r to w, breaking it into lines of wrap
@@ -182,6 +179,12 @@ func (c *Codec) Decode(ctx context.Context, w io.Writer, r io.Reader, ignoreGarb
 	dst := make([]byte, c.dec.DecodedLen(chunkSize+c.group))
 	var pending []byte
 
+	var valid [256]bool
+	valid[padChar] = true
+	for i := range len(c.alphabet) {
+		valid[c.alphabet[i]] = true
+	}
+
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -190,7 +193,7 @@ func (c *Codec) Decode(ctx context.Context, w io.Writer, r io.Reader, ignoreGarb
 		for _, b := range src[:n] {
 			switch {
 			case b == '\n':
-			case b == padChar || strings.IndexByte(c.alphabet, b) >= 0:
+			case valid[b]:
 				pending = append(pending, b)
 			case ignoreGarbage:
 			default:
@@ -258,10 +261,8 @@ func (c *Codec) decode(w io.Writer, src, dst []byte) error {
 	if err := c.checkCanonical(dst[:n], src); err != nil {
 		return err
 	}
-	if _, werr := w.Write(dst[:n]); werr != nil {
-		return &writeError{err: werr}
-	}
-	return nil
+	_, err = w.Write(dst[:n])
+	return err
 }
 
 // checkCanonical rejects an encoding that doesn't come back when the decoded
@@ -350,21 +351,19 @@ type liner struct {
 // write writes p, breaking the lines where the wrapping column asks for it.
 func (l *liner) write(p []byte) error {
 	if l.wrap == 0 {
-		if _, err := l.w.Write(p); err != nil {
-			return &writeError{err: err}
-		}
-		return nil
+		_, err := l.w.Write(p)
+		return err
 	}
 	for len(p) > 0 {
 		if l.col == l.wrap {
 			if _, err := io.WriteString(l.w, "\n"); err != nil {
-				return &writeError{err: err}
+				return err
 			}
 			l.col = 0
 		}
 		n := min(l.wrap-l.col, len(p))
 		if _, err := l.w.Write(p[:n]); err != nil {
-			return &writeError{err: err}
+			return err
 		}
 		l.col += n
 		p = p[n:]
@@ -378,18 +377,6 @@ func (l *liner) finish() error {
 		return nil
 	}
 	l.col = 0
-	if _, err := io.WriteString(l.w, "\n"); err != nil {
-		return &writeError{err: err}
-	}
-	return nil
-}
-
-// writeError reports a failure writing to the standard output.
-type writeError struct {
-	err error
-}
-
-// Error implements the error interface.
-func (e *writeError) Error() string {
-	return e.err.Error()
+	_, err := io.WriteString(l.w, "\n")
+	return err
 }

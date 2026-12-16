@@ -16,6 +16,7 @@ import (
 	"charm.land/turtle/coreutils/internal/basex"
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/uux"
@@ -74,20 +75,18 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	}
 	defer r.Close()
 
-	w := &errWriter{w: p.Stdout}
-	err = p.encode(ctx, r, w, mode, name, base64)
-	switch {
-	case w.err != nil:
-		stdopts.Errorf(p.Runtime, "uuencode", "write error: %v", w.err)
-		return &coreutils.ExitError{Code: 1, Err: w.err}
+	out := output.Stdout(p.Runtime, "uuencode")
+	err = out.Finish(1, p.encode(ctx, r, out, mode, name, base64))
+	switch _, ok := errors.AsType[*coreutils.ExitError](err); {
+	case ok:
+		return err
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case err == nil:
 		return nil
-	default:
-		stdopts.Errorf(p.Runtime, "uuencode", "%s: %v", in.Label(), patherr.Unwrap(err))
-		return &coreutils.ExitError{Code: 1, Err: err}
 	}
+	stdopts.Errorf(p.Runtime, "uuencode", "%s: %v", in.Label(), patherr.Unwrap(err))
+	return &coreutils.ExitError{Code: 1, Err: err}
 }
 
 // encode writes the encoding of r to w: the "begin" header, the encoded
@@ -170,22 +169,6 @@ func parseFlags(args []string) (base64 bool, operands []string, err error) {
 		return false, nil, err
 	}
 	return base64, operands, nil
-}
-
-// errWriter records the first write error, so a read error isn't mistaken
-// for one.
-type errWriter struct {
-	w   io.Writer
-	err error
-}
-
-// Write implements io.Writer.
-func (w *errWriter) Write(p []byte) (int, error) {
-	n, err := w.w.Write(p)
-	if err != nil && w.err == nil {
-		w.err = err
-	}
-	return n, err
 }
 
 var (
