@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -15,6 +14,7 @@ import (
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/patherr"
+	"charm.land/turtle/coreutils/internal/resize"
 	"charm.land/turtle/coreutils/internal/sizeparse"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/fsx"
@@ -131,96 +131,44 @@ func (p *Prog) truncateFile(name string, noCreate bool, spec sizeSpec, refSize i
 		size = fi.Size()
 	}
 	want := spec.apply(base)
-	if want == size && fi != nil {
+	regular := fi == nil || fi.Mode().IsRegular()
+	if want == size && fi != nil && regular {
 		return nil
 	}
-	if want > size {
-		return p.extend(name, path, want)
-	}
-	return p.rewrite(name, path, fi != nil, want)
-}
-
-// extend grows the file at path to want bytes, creating it when it doesn't
-// exist. The bytes between the old end and the new one read as zeroes.
-func (p *Prog) extend(name, path string, want int64) error {
-	f, err := p.FS.OpenFile(path, os.O_WRONLY|os.O_CREATE, createPerm(p.Umask))
+	const flag = os.O_WRONLY | os.O_CREATE | oNonblock
+	f, err := p.FS.OpenFile(path, flag, createPerm(p.Umask))
 	if err != nil {
 		return openErr(name, err)
 	}
-	if sk, ok := f.(fsx.SeekFile); ok {
+	if !regular {
+		// Like GNU, a file that isn't regular, like a character device, is
+		// truncated as is, letting the system refuse it, and never
+		// rewritten.
 		defer f.Close()
-		// A single zero is written at the last byte, so the space in
-		// between is left as a hole when the file system supports it.
-		if _, err := sk.Seek(want-1, io.SeekStart); err != nil {
-			return truncateErr(name, want, err)
+		tf, ok := f.(fsx.TruncateFile)
+		if !ok {
+			return truncateErr(name, want, errors.ErrUnsupported)
 		}
-		if _, err := f.Write([]byte{0}); err != nil {
+		if err := tf.Truncate(want); err != nil {
 			return truncateErr(name, want, err)
 		}
 		return nil
 	}
-	f.Close()
-	return p.extendAppend(name, path, want)
-}
-
-// extendAppend grows the file at path to want bytes by appending zeroes to
-// it, for a file whose offset can't be sought.
-func (p *Prog) extendAppend(name, path string, want int64) error {
-	f, err := p.FS.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, createPerm(p.Umask))
-	if err != nil {
-		return openErr(name, err)
+	f, err = resize.File(p.FS, path, f, flag, want)
+	if f != nil {
+		defer f.Close()
 	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return fmt.Errorf("cannot stat %s: %v", name, patherr.Unwrap(err))
-	}
-	if _, err := io.CopyN(f, zeroReader{}, want-fi.Size()); err != nil {
-		return truncateErr(name, want, err)
-	}
-	return nil
-}
-
-// rewrite shrinks the file at path to want bytes, or creates it with that
-// size when it doesn't exist. Its kept bytes are first read back, then
-// written over the file through a truncating open, since fsx has no
-// truncate operation of its own.
-func (p *Prog) rewrite(name, path string, exists bool, want int64) error {
-	kept := []byte{}
-	if exists {
-		var err error
-		if kept, err = p.readPrefix(path, want); err != nil {
-			return fmt.Errorf("cannot read %s: %v", name, patherr.Unwrap(err))
+	if rerr, ok := errors.AsType[*resize.Error](err); ok {
+		switch rerr.Op {
+		case resize.OpOpen:
+			return openErr(name, rerr.Err)
+		case resize.OpRead:
+			return fmt.Errorf("cannot read %s: %v", name, patherr.Unwrap(rerr.Err))
+		default:
+			return truncateErr(name, want, rerr.Err)
 		}
 	}
-	f, err := p.FS.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, createPerm(p.Umask))
-	if err != nil {
-		return openErr(name, err)
-	}
-	defer f.Close()
-	if _, err := f.Write(kept); err != nil {
-		return truncateErr(name, want, err)
-	}
-	return nil
-}
-
-// readPrefix reads at most n bytes of the file at path.
-func (p *Prog) readPrefix(path string, n int64) ([]byte, error) {
-	f, err := p.FS.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, n))
-}
-
-// zeroReader is an endless source of zeroes.
-type zeroReader struct{}
-
-// Read implements the io.Reader interface.
-func (zeroReader) Read(p []byte) (int, error) {
-	clear(p)
-	return len(p), nil
+	return err
 }
 
 // createPerm returns the permissions new files are created with.

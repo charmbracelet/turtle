@@ -26,6 +26,20 @@ type SeekFile interface {
 	io.Seeker
 }
 
+// TruncateFile is a file whose size can be changed, like os.File.
+//
+// It isn't embedded into File because third-party file systems may not
+// support resizing: callers must check for it, with a type assertion, and
+// fall back to rewriting the file otherwise.
+type TruncateFile interface {
+	File
+
+	// Truncate changes the size of the file, like os.File.Truncate, without
+	// moving its offset. Growing it fills the new bytes with zeroes, leaving
+	// a hole when the file system supports it.
+	Truncate(size int64) error
+}
+
 // WriteFS can open files for writing and create new ones.
 type WriteFS interface {
 	// OpenFile opens the named file, like os.OpenFile. Implementations only

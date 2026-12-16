@@ -1661,3 +1661,95 @@ func TestMemoryFSSync(t *testing.T) {
 		}
 	})
 }
+
+func TestMemoryFSTruncate(t *testing.T) {
+	open := func(t *testing.T, fsys MemoryFS, flag int) TruncateFile {
+		t.Helper()
+
+		f, err := fsys.OpenFile("file.txt", flag, 0o644)
+		if err != nil {
+			t.Fatalf("OpenFile() error = %v", err)
+		}
+		t.Cleanup(func() { f.Close() })
+		tf, ok := f.(TruncateFile)
+		if !ok {
+			t.Fatalf("OpenFile() = %T, want a TruncateFile", f)
+		}
+		return tf
+	}
+
+	tests := []struct {
+		name string
+		size int64
+		want string
+	}{
+		{"shrinks", 2, "he"},
+		{"empties", 0, ""},
+		{"keeps the same size", 5, "hello"},
+		{"grows with zeroes", 7, "hello\x00\x00"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fsys := MemoryFS{"file.txt": {Data: []byte("hello")}}
+			f := open(t, fsys, os.O_WRONLY)
+			if err := f.Truncate(test.size); err != nil {
+				t.Fatalf("Truncate() error = %v", err)
+			}
+			assertFile(t, fsys, "file.txt", test.want)
+		})
+	}
+
+	t.Run("keeps the offset", func(t *testing.T) {
+		fsys := MemoryFS{"file.txt": {Data: []byte("hello")}}
+		f := open(t, fsys, os.O_RDWR)
+		if _, err := f.Write([]byte("HE")); err != nil {
+			t.Fatalf("Write() error = %v", err)
+		}
+		if err := f.Truncate(1); err != nil {
+			t.Fatalf("Truncate() error = %v", err)
+		}
+		if _, err := f.Write([]byte("Y")); err != nil {
+			t.Fatalf("Write() error = %v", err)
+		}
+		assertFile(t, fsys, "file.txt", "H\x00Y")
+	})
+
+	t.Run("a shrunk file doesn't share its old bytes", func(t *testing.T) {
+		fsys := MemoryFS{"file.txt": {Data: []byte("hello")}}
+		f := open(t, fsys, os.O_WRONLY)
+		if err := f.Truncate(1); err != nil {
+			t.Fatalf("Truncate() error = %v", err)
+		}
+		if err := f.Truncate(3); err != nil {
+			t.Fatalf("Truncate() error = %v", err)
+		}
+		assertFile(t, fsys, "file.txt", "h\x00\x00")
+	})
+
+	t.Run("errors", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			flag  int
+			size  int64
+			close bool
+			want  error
+		}{
+			{"read-only handle", os.O_RDONLY, 1, false, fs.ErrInvalid},
+			{"negative size", os.O_WRONLY, -1, false, fs.ErrInvalid},
+			{"closed file", os.O_WRONLY, 1, true, fs.ErrClosed},
+		}
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				fsys := MemoryFS{"file.txt": {Data: []byte("hello")}}
+				f := open(t, fsys, test.flag)
+				if test.close {
+					f.Close()
+				}
+				if err := f.Truncate(test.size); !errors.Is(err, test.want) {
+					t.Errorf("Truncate() error = %v, want %v", err, test.want)
+				}
+				assertFile(t, fsys, "file.txt", "hello")
+			})
+		}
+	})
+}

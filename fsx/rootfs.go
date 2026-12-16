@@ -34,4 +34,7 @@ var (
 	_ FS        = (*rootFS)(nil)
 	_ ChownFS   = (*rootFS)(nil)
 	_ fs.StatFS = (*rootFS)(nil)
+
+	// os.Root opens *os.File values, so its files are TruncateFiles too.
+	_ TruncateFile = (*os.File)(nil)
 )

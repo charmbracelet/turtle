@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"charm.land/turtle/coreutils"
@@ -632,7 +635,8 @@ func TestRunContext(t *testing.T) {
 	}
 }
 
-// nonSeekableFS wraps a MemoryFS so that its files can't be sought.
+// nonSeekableFS wraps a MemoryFS so that its files can't be sought nor
+// resized.
 type nonSeekableFS struct {
 	fsx.MemoryFS
 }
@@ -646,6 +650,62 @@ type plainFile struct {
 func (m nonSeekableFS) OpenFile(name string, flag int, perm fs.FileMode) (fsx.File, error) {
 	f, err := m.MemoryFS.OpenFile(name, flag, perm)
 	return plainFile{f}, err
+}
+
+// fixedSizeFS wraps a MemoryFS so that its files can be sought but not
+// resized.
+type fixedSizeFS struct {
+	fsx.MemoryFS
+}
+
+// fixedSizeFile hides the Truncate method of the file it wraps.
+type fixedSizeFile struct {
+	fsx.File
+	io.Seeker
+}
+
+// OpenFile implements fsx.WriteFS.
+func (m fixedSizeFS) OpenFile(name string, flag int, perm fs.FileMode) (fsx.File, error) {
+	f, err := m.MemoryFS.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return fixedSizeFile{File: f, Seeker: f.(io.Seeker)}, nil
+}
+
+func TestRunWithoutTruncate(t *testing.T) {
+	// On a file system whose files can't be resized, the file is rewritten.
+	tests := []testCase{
+		{
+			Name: "a file grows through a rewrite",
+			FS:   fixedSizeFS{file("f", "abc")},
+			Args: []string{"-s", "5", "f"},
+			want: map[string]string{"f": "abc\x00\x00"},
+		},
+		{
+			Name: "a missing file grows through a rewrite",
+			FS:   fixedSizeFS{fsx.MemoryFS{}},
+			Args: []string{"-s", "2", "f"},
+			want: map[string]string{"f": "\x00\x00"},
+		},
+		{
+			Name: "a file shrinks through a rewrite",
+			FS:   fixedSizeFS{file("f", "hello")},
+			Args: []string{"-s", "2", "f"},
+			want: map[string]string{"f": "he"},
+		},
+		{
+			Name: "a missing file is created empty",
+			FS:   fixedSizeFS{fsx.MemoryFS{}},
+			Args: []string{"-s", "0", "f"},
+			want: map[string]string{"f": ""},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.Name, func(t *testing.T) {
+			runCase(t, test)
+		})
+	}
 }
 
 func TestRunWriteFailure(t *testing.T) {
@@ -672,10 +732,9 @@ func TestRunWriteFailure(t *testing.T) {
 	})
 }
 
-func TestRunAppendOnly(t *testing.T) {
-	// On a file system whose files can't be sought, growing is done by
-	// appending zeroes instead.
-	t.Run("a file grows through appended zeroes", func(t *testing.T) {
+func TestRunWithoutSeek(t *testing.T) {
+	// A file which can't be sought is rewritten too.
+	t.Run("a file grows through a rewrite", func(t *testing.T) {
 		fsys := nonSeekableFS{MemoryFS: file("f", "abc")}
 		runCase(t, testCase{
 			FS:       fsys,
@@ -685,7 +744,16 @@ func TestRunAppendOnly(t *testing.T) {
 		})
 	})
 
-	t.Run("a missing file grows through appended zeroes", func(t *testing.T) {
+	t.Run("a file shrinks through a rewrite", func(t *testing.T) {
+		fsys := nonSeekableFS{MemoryFS: file("f", "hello")}
+		runCase(t, testCase{
+			FS:   fsys,
+			Args: []string{"-s", "2", "f"},
+			want: map[string]string{"f": "he"},
+		})
+	})
+
+	t.Run("a missing file grows through a rewrite", func(t *testing.T) {
 		fsys := nonSeekableFS{MemoryFS: fsx.MemoryFS{}}
 		runCase(t, testCase{
 			FS:       fsys,
@@ -777,4 +845,80 @@ func TestParseSizeError(t *testing.T) {
 
 func TestHelpVersion(t *testing.T) {
 	testutil.HelpVersion(t, New, "truncate", usage)
+}
+
+// refuseFS hands out files whose Truncate fails like ftruncate does on a
+// character device.
+type refuseFS struct {
+	fsx.MemoryFS
+}
+
+// refuseFile fails every Truncate with EINVAL.
+type refuseFile struct {
+	fsx.File
+}
+
+func (refuseFile) Truncate(int64) error {
+	return &fs.PathError{Op: "truncate", Path: "dev", Err: syscall.EINVAL}
+}
+
+// OpenFile implements fsx.WriteFS.
+func (m refuseFS) OpenFile(name string, flag int, perm fs.FileMode) (fsx.File, error) {
+	f, err := m.MemoryFS.OpenFile(name, flag, perm)
+	return refuseFile{f}, err
+}
+
+func TestRunNonRegular(t *testing.T) {
+	device := func(data string) fsx.MemoryFS {
+		return fsx.MemoryFS{"dev": {Data: []byte(data), Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666}}
+	}
+	refused := "truncate: failed to truncate dev at %d bytes: invalid argument\n"
+	tests := []testCase{
+		{
+			Name: "a device is truncated in place",
+			FS:   device("hello"),
+			Args: []string{"-s", "2", "dev"},
+			want: map[string]string{"dev": "he"},
+		},
+		{
+			Name: "a device is truncated with -c too",
+			FS:   device("hello"),
+			Args: []string{"-c", "-s", "2", "dev"},
+			want: map[string]string{"dev": "he"},
+		},
+		{
+			Name:     "a refused truncate at the same size fails",
+			FS:       refuseFS{device("")},
+			Args:     []string{"-s", "0", "dev"},
+			WantErr:  fmt.Sprintf(refused, 0),
+			WantExit: 1,
+		},
+		{
+			Name:     "a refused truncate fails",
+			FS:       refuseFS{device("")},
+			Args:     []string{"-s", "5", "dev"},
+			WantErr:  fmt.Sprintf(refused, 5),
+			WantExit: 1,
+		},
+		{
+			Name:     "a refused truncate with -c fails",
+			FS:       refuseFS{device("")},
+			Args:     []string{"-c", "-s", "5", "dev"},
+			WantErr:  fmt.Sprintf(refused, 5),
+			WantExit: 1,
+		},
+		{
+			Name:     "a device without truncate fails",
+			FS:       fixedSizeFS{device("hello")},
+			Args:     []string{"-s", "2", "dev"},
+			want:     map[string]string{"dev": "hello"},
+			WantErr:  "truncate: failed to truncate dev at 2 bytes: unsupported operation\n",
+			WantExit: 1,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.Name, func(t *testing.T) {
+			runCase(t, test)
+		})
+	}
 }

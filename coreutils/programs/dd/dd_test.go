@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -1190,4 +1191,88 @@ func TestUnsetCount(t *testing.T) {
 	if got := rt.Stderr.(*bytes.Buffer).String(); got != "5+0 records in\n0+1 records out\n" {
 		t.Errorf("Run() stderr = %q", got)
 	}
+}
+
+// fixedSizeFS wraps a MemoryFS so that its files can't be resized.
+type fixedSizeFS struct {
+	fsx.MemoryFS
+}
+
+// fixedSizeFile hides the Truncate method of the file it wraps.
+type fixedSizeFile struct {
+	fsx.File
+	io.Seeker
+}
+
+// OpenFile implements fsx.WriteFS.
+func (m fixedSizeFS) OpenFile(name string, flag int, perm fs.FileMode) (fsx.File, error) {
+	f, err := m.MemoryFS.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return fixedSizeFile{File: f, Seeker: f.(io.Seeker)}, nil
+}
+
+func TestRunSeekWithoutTruncate(t *testing.T) {
+	// A file system whose files can't be resized has the kept blocks
+	// rewritten instead.
+	tests := []struct {
+		name string
+		data string
+		args []string
+		want string
+	}{
+		{"shortens a longer file", "0123456789", []string{"seek=1", "obs=4"}, "0123XY"},
+		{"extends a shorter file", "ab", []string{"seek=1", "obs=4"}, "ab\x00\x00XY"},
+		{"extends a new file", "", []string{"seek=1", "obs=4"}, "\x00\x00\x00\x00XY"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mem := fsx.MemoryFS{}
+			if test.data != "" {
+				mem["out.txt"] = &fsx.MemoryFile{Data: []byte(test.data), Mode: 0o666}
+			}
+			testutil.Once(t, New, testutil.Case{
+				Stdin:     strings.NewReader("XY"),
+				FS:        fixedSizeFS{mem},
+				Args:      append([]string{"of=out.txt"}, test.args...),
+				WantErr:   "0+1 records in\n0+1 records out\n",
+				WantFiles: map[string]string{"out.txt": test.want},
+			})
+		})
+	}
+}
+
+// statFailFS wraps a MemoryFS so that its open files can't be stat'ed.
+type statFailFS struct {
+	fsx.MemoryFS
+}
+
+// statFailFile fails the Stat of the file it wraps.
+type statFailFile struct {
+	fsx.File
+}
+
+func (statFailFile) Stat() (fs.FileInfo, error) { return nil, errors.New("stat failed") }
+
+// OpenFile implements fsx.WriteFS.
+func (m statFailFS) OpenFile(name string, flag int, perm fs.FileMode) (fsx.File, error) {
+	f, err := m.MemoryFS.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return statFailFile{f}, nil
+}
+
+func TestRunSeekStatError(t *testing.T) {
+	// An output whose type can't be told isn't taken for one without a size.
+	mem := fsx.MemoryFS{"out.txt": {Data: []byte("0123456789"), Mode: 0o666}}
+	testutil.Once(t, New, testutil.Case{
+		Stdin:     strings.NewReader("XY"),
+		FS:        statFailFS{mem},
+		Args:      []string{"of=out.txt", "seek=1", "obs=4"},
+		WantErr:   "dd: cannot fstat 'out.txt': stat failed\n",
+		WantExit:  1,
+		WantFiles: map[string]string{"out.txt": "0123456789"},
+	})
 }

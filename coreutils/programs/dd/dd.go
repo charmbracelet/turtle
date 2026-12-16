@@ -21,7 +21,9 @@ import (
 
 	"charm.land/turtle/coreutils/internal/ctxio"
 	"charm.land/turtle/coreutils/internal/patherr"
+	"charm.land/turtle/coreutils/internal/resize"
 	"charm.land/turtle/coreutils/internal/stdopts"
+	"charm.land/turtle/fsx"
 )
 
 // defaultBlock is the input and output block size dd uses when neither bs=
@@ -215,14 +217,9 @@ func (p *Prog) openOutput(e *engine) error {
 	}
 
 	// The copy shortens the output file to the seek offset, keeping the
-	// blocks it seeks over. The prefix is read before truncating, as the
-	// file systems don't share a truncate operation.
-	var prefix []byte
-	preserve := seekOff > 0 && !op.conv.has(convNotrunc)
-	if preserve {
-		prefix = e.readPrefix(op.output, seekOff)
-	}
-
+	// blocks it seeks over, so the file is only opened truncating when there
+	// is nothing to keep.
+	keep := seekOff > 0 && !op.conv.has(convNotrunc)
 	flag := os.O_WRONLY
 	if !op.conv.has(convNocreat) {
 		flag |= os.O_CREATE
@@ -233,49 +230,63 @@ func (p *Prog) openOutput(e *engine) error {
 	if op.iflags.has(flagAppend) || op.oflags.has(flagAppend) {
 		flag |= os.O_APPEND
 	}
-	if !op.conv.has(convNotrunc) {
+	if !op.conv.has(convNotrunc) && !keep {
 		flag |= os.O_TRUNC
 	}
-	f, err := p.FS.OpenFile(p.FsName(op.output),
-		flag, 0o666&^p.Umask.Perm())
+	name := p.FsName(op.output)
+	f, err := p.FS.OpenFile(name, flag, 0o666&^p.Umask.Perm())
 	if err != nil {
 		stdopts.Errorf(p.Runtime, "dd", "failed to open '%s': %v", op.output, patherr.Unwrap(err))
 		return &coreutils.ExitError{Code: 1, Err: err}
 	}
+	e.setOutput(f)
+	if !keep {
+		return e.fillTo(seekOff)
+	}
+	// A file that isn't regular, like a pipe or a character device, is only
+	// advanced, as it has no size to set.
+	fi, err := f.Stat()
+	if err != nil {
+		stdopts.Errorf(p.Runtime, "dd", "cannot fstat '%s': %v", op.output, patherr.Unwrap(err))
+		return &coreutils.ExitError{Code: 1, Err: err}
+	}
+	if !fi.Mode().IsRegular() {
+		return e.fillTo(seekOff)
+	}
+	f, err = resize.File(p.FS, name, f, flag, seekOff)
+	e.setOutput(f)
+	return e.resizeError(err, seekOff)
+}
+
+// setOutput makes f the output file.
+func (e *engine) setOutput(f fsx.File) {
 	e.outF = f
 	e.out = f
 	e.outSeek, _ = f.(io.Seeker)
 	e.outSync, _ = f.(interface{ Sync() error })
-
-	if preserve {
-		return e.rewritePrefix(prefix, seekOff)
-	}
-	return e.fillTo(seekOff)
 }
 
-// readPrefix reads the first n bytes of name, which the copy seeks over and
-// preserves. A nil slice means there is nothing to preserve.
-func (e *engine) readPrefix(name string, n int64) []byte {
-	f, err := e.p.FS.Open(e.p.FsName(name))
-	if err != nil {
+// resizeError reports an error of resizing the output file to n bytes.
+func (e *engine) resizeError(err error, n int64) error {
+	if err == nil {
 		return nil
 	}
-	defer f.Close()
-	prefix, err := io.ReadAll(io.LimitReader(f, n))
-	if err != nil {
-		return nil
+	rerr, ok := errors.AsType[*resize.Error](err)
+	if !ok {
+		return err
 	}
-	return prefix
-}
-
-// rewritePrefix writes prefix back, zero filled up to n, so the output
-// file reaches the offset the copy seeks to and holds nothing beyond the
-// blocks it preserves.
-func (e *engine) rewritePrefix(prefix []byte, n int64) error {
-	if _, err := e.out.Write(prefix); err != nil {
-		return e.writeError(err)
+	switch rerr.Op {
+	case resize.OpTruncate:
+		stdopts.Errorf(e.p.Runtime, "dd", "failed to truncate to %d bytes in output file '%s': %v",
+			n, e.outputLabel(), patherr.Unwrap(rerr.Err))
+	case resize.OpOpen:
+		stdopts.Errorf(e.p.Runtime, "dd", "failed to open '%s': %v", e.op.output, patherr.Unwrap(rerr.Err))
+	case resize.OpRead:
+		stdopts.Errorf(e.p.Runtime, "dd", "error reading '%s': %v", e.op.output, patherr.Unwrap(rerr.Err))
+	default:
+		return e.writeError(rerr.Err)
 	}
-	return e.writeZeros(n - int64(len(prefix)))
+	return &coreutils.ExitError{Code: 1, Err: rerr.Err}
 }
 
 // fillTo advances the output to offset n, seeking when it can and writing

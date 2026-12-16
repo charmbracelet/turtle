@@ -249,6 +249,8 @@ packages already exist:
   name.
 * `printfmt`: the pieces of printf-style format strings shared by printf and
   the `-printf`/`-fprintf` primaries of find.
+* `resize`: resizing an open file in place, falling back to rewriting it on
+  file systems without truncation, as truncate and dd do.
 * `rex`: helpers shared by the basic and extended regular expression
   translators.
 * `sizeparse`: parses GNU-style size operands with multiplicative suffixes,

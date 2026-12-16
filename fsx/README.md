@@ -87,6 +87,8 @@ Additionally, we expose additional functionality like:
   the same reason
 * [`fsx.SeekFile`][fsx-seek-file] is a file whose offset can be changed, like
   [`os.File`][os-file]
+* [`fsx.TruncateFile`][fsx-truncate-file] is a file whose size can be
+  changed in place, like [`os.File`][os-file]
 * [`fsx.ChownFS`][fsx-chown-fs] changes the numeric owner and group of a file,
   like [`os.Chown`][os-chown], where a uid or gid of -1 means to not change
   that value
@@ -96,6 +98,12 @@ Additionally, we expose additional functionality like:
 [`fsx.SeekFile`][fsx-seek-file] isn't embedded into the other interfaces
 because not every file is seekable, like pipes: callers should check for it and
 fall back to reading sequentially when it isn't implemented.
+
+[`fsx.TruncateFile`][fsx-truncate-file] isn't embedded into
+[`fsx.File`][fsx-file] either, because third-party file systems may not
+support resizing: callers should check for it and fall back to rewriting the
+file. The files of the
+provided implementations support it.
 
 [`fsx.ChownFS`][fsx-chown-fs] isn't embedded into [`fsx.FS`][fsx-fs]: callers
 should check for it before relying on ownership changes. The provided
@@ -166,6 +174,7 @@ tests.
 [fsx-sync-fs]: https://pkg.go.dev/charm.land/turtle/fsx#SyncFS
 [fsx-sync-fs-sync]: https://pkg.go.dev/charm.land/turtle/fsx#SyncFS.Sync
 [fsx-seek-file]: https://pkg.go.dev/charm.land/turtle/fsx#SeekFile
+[fsx-truncate-file]: https://pkg.go.dev/charm.land/turtle/fsx#TruncateFile
 [fsx-atime]: https://pkg.go.dev/charm.land/turtle/fsx#Atime
 [fsx-owner]: https://pkg.go.dev/charm.land/turtle/fsx#Owner
 [fsx-system-fs]: https://pkg.go.dev/charm.land/turtle/fsx#SystemFS

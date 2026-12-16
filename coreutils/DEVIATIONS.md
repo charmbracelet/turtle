@@ -123,10 +123,11 @@
   them.
 * Prints no transfer-rate line: `status=noxfer` behaves like the default,
   and `status=progress` reports the record counts once a second.
-* Since the file system interface has no truncate, a `seek` past the
-  output's end without `conv=notrunc` extends the file by reading,
-  truncating and rewriting its null-filled prefix, and a non-seekable
-  output with `seek` is null-filled.
+* A `seek` without `conv=notrunc` sets the size of a regular output in
+  place, but on a file system without truncation, as third-party ones may
+  be, it reads the kept prefix back and rewrites it, null-filled, through
+  a truncating open, which is not atomic: a failure can leave the file
+  shorter. A non-seekable output with `seek` is null-filled.
 * Block sizes are capped at 2^31-1.
 
 ### diff
@@ -630,6 +631,16 @@
 * Duration parsing clamps any positive underflow (decimal or hexadecimal)
   to one nanosecond, so it still times out, where GNU would keep a tiny
   positive interval.
+
+### truncate
+
+* Resizes a regular file in place, but on a file system without
+  truncation, as third-party ones may be, it reads the kept bytes back and
+  rewrites them, null-filled to the size, through a truncating open, which
+  is not atomic: a failure can leave the file shorter.
+* A regular file already at the requested size is left untouched, not even
+  opened, where GNU still opens it and calls `ftruncate`, updating its
+  times and failing on a file it can't write.
 
 ### tsort
 

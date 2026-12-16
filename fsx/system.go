@@ -104,8 +104,9 @@ func (f *systemFS) resolve(name string) string {
 }
 
 var (
-	_ FS        = (*systemFS)(nil)
-	_ SyncFS    = (*systemFS)(nil)
-	_ fs.StatFS = (*systemFS)(nil)
-	_ SeekFile  = (*os.File)(nil)
+	_ FS           = (*systemFS)(nil)
+	_ SyncFS       = (*systemFS)(nil)
+	_ fs.StatFS    = (*systemFS)(nil)
+	_ SeekFile     = (*os.File)(nil)
+	_ TruncateFile = (*os.File)(nil)
 )

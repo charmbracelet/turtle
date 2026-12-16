@@ -578,3 +578,55 @@ func TestSystemFSSync(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 }
+
+func TestSystemFSTruncate(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		base string // relative to the working directory when not empty
+		size int64
+		want string
+	}{
+		{name: "shrinks", data: "hello", size: 2, want: "he"},
+		{name: "grows with zeroes", data: "hello", size: 7, want: "hello\x00\x00"},
+		{name: "grows from empty", size: 3, want: "\x00\x00\x00"},
+		{name: "shrinks to zero", data: "hello", size: 0, want: ""},
+		{name: "through a relative base", data: "hello", base: "sub", size: 4, want: "hell"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			root := dir
+			if test.base != "" {
+				t.Chdir(dir)
+				dir = filepath.Join(dir, test.base)
+				if err := os.Mkdir(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				root = test.base
+			}
+			if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte(test.data), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			f, err := SystemFS(root).OpenFile("file.txt", os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatalf("OpenFile() error = %v", err)
+			}
+			defer f.Close()
+			tf, ok := f.(TruncateFile)
+			if !ok {
+				t.Fatalf("OpenFile() = %T, want a TruncateFile", f)
+			}
+			if err := tf.Truncate(test.size); err != nil {
+				t.Fatalf("Truncate() error = %v", err)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "file.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != test.want {
+				t.Errorf("ReadFile() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}

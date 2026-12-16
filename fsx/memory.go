@@ -643,6 +643,25 @@ func (f *memoryOpenFile) Seek(offset int64, whence int) (int64, error) {
 	return pos, nil
 }
 
+// Truncate implements TruncateFile.
+func (f *memoryOpenFile) Truncate(size int64) error {
+	switch {
+	case f.closed:
+		return f.err("truncate", fs.ErrClosed)
+	case !f.write, size < 0:
+		return f.err("truncate", fs.ErrInvalid)
+	}
+	if size <= int64(len(f.entry.Data)) {
+		f.entry.Data = f.entry.Data[:size:size]
+	} else {
+		data := make([]byte, size)
+		copy(data, f.entry.Data)
+		f.entry.Data = data
+	}
+	f.entry.ModTime = time.Now()
+	return nil
+}
+
 // Sync flushes the buffered data of the file. It's a no-op, as writes go
 // straight to the entry.
 func (f *memoryOpenFile) Sync() error {
@@ -687,6 +706,7 @@ var (
 	_ fs.ReadLinkFS = MemoryFS{}
 	_ File          = (*memoryOpenFile)(nil)
 	_ SeekFile      = (*memoryOpenFile)(nil)
+	_ TruncateFile  = (*memoryOpenFile)(nil)
 	_ fs.File       = (*memoryOpenFile)(nil)
 	_ fs.DirEntry   = memoryDirEntry{}
 )
