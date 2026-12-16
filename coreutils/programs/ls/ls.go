@@ -426,6 +426,10 @@ func (l *lister) readEntries(dir, display string) ([]entry, error) {
 		if l.ignores(name) {
 			continue
 		}
+		if l.typeOnly(de) {
+			entries = append(entries, entry{path: path.Join(dir, name), name: name, fi: typeInfo{d: de}})
+			continue
+		}
 		e, err := l.entryFor(path.Join(dir, name), name, false)
 		if err != nil {
 			l.out.Errorf("cannot access '%s': %v", walk.Join(display, name), patherr.Unwrap(err))
@@ -436,6 +440,40 @@ func (l *lister) readEntries(dir, display string) ([]entry, error) {
 	}
 	return entries, nil
 }
+
+// typeOnly reports whether a directory entry is listed from the name and
+// type its directory read reports, without a stat. That is decided by the
+// options alone, as GNU does: those reading more stat every entry, and -F
+// the regular files, for their permissions. Symbolic links, and with -R
+// the directories, are stat'ed anyway, for their targets and the cycle
+// checks.
+func (l *lister) typeOnly(de fs.DirEntry) bool {
+	o := l.opts
+	if o.long || o.blocks || o.inode || o.sort == sortSize || o.sort == sortTime {
+		return false
+	}
+	typ := de.Type()
+	switch {
+	case typ&fs.ModeSymlink != 0, o.recursive && typ.IsDir():
+		return false
+	case o.classify == classifyFull && typ.IsRegular():
+		return false
+	}
+	return true
+}
+
+// typeInfo is the information of a directory entry the options read only
+// the name and type of: beyond those, it holds the zero values.
+type typeInfo struct {
+	d fs.DirEntry
+}
+
+func (i typeInfo) Name() string       { return i.d.Name() }
+func (i typeInfo) IsDir() bool        { return i.d.IsDir() }
+func (i typeInfo) Mode() fs.FileMode  { return i.d.Type() }
+func (i typeInfo) Size() int64        { return 0 }
+func (i typeInfo) ModTime() time.Time { return time.Time{} }
+func (i typeInfo) Sys() any           { return nil }
 
 // ignores reports whether a directory entry is dropped: one matching an
 // ignore pattern always is, and one matching a hide pattern is unless -a

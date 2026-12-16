@@ -125,6 +125,17 @@ func parseDirective(format string, i int, warn func(string, ...any)) (printfPiec
 	}
 }
 
+// needsInfo reports whether a directive reads the information of a file,
+// beyond its name and type.
+func (f printfFormat) needsInfo() bool {
+	for _, piece := range f.pieces {
+		if piece.dir != 0 && !strings.ContainsRune("pfhPHdlyY", rune(piece.dir)) {
+			return true
+		}
+	}
+	return false
+}
+
 // write writes the format for one file, in a single write.
 func (f printfFormat) write(s *state, w io.Writer, file file) error {
 	var b strings.Builder
@@ -153,7 +164,7 @@ func (f printfFormat) write(s *state, w io.Writer, file file) error {
 func (f printfFormat) directive(s *state, piece printfPiece, file file) string {
 	if piece.dir == 'd' {
 		// Only %d supports the numeric flags, like the GNU one.
-		return fmt.Sprintf("%"+piece.spec+"d", file.depth)
+		return fmt.Sprintf("%"+piece.spec+"d", file.Depth)
 	}
 	return piece.text(s, file)
 }
@@ -174,19 +185,28 @@ func (piece printfPiece) text(s *state, file file) string {
 	format := func(value string) string {
 		return fmt.Sprintf("%"+spec+"s", value)
 	}
-	st, stOK := fileinfo.Stat(file.fi)
-	uid, gid, _ := fsx.Owner(file.fi)
 	switch piece.dir {
 	case 'p':
-		return format(file.name)
+		return format(file.Name)
 	case 'f':
-		return format(basename(file.name))
+		return format(basename(file.Name))
 	case 'h':
-		return format(dirname(file.name))
+		return format(dirname(file.Name))
 	case 'P':
 		return format(file.relName())
 	case 'H':
 		return format(file.root)
+	case 'l':
+		return format(s.linkTarget(file))
+	case 'y':
+		return format(string(typeLetter(file.Type())))
+	case 'Y':
+		return format(string(targetType(s, file)))
+	}
+	// Only the directives above go without the information of the file.
+	st, stOK := fileinfo.Stat(file.fi)
+	uid, gid, _ := fsx.Owner(file.fi)
+	switch piece.dir {
 	case 'g':
 		return format(s.usernames.Group(uint64(gid)))
 	case 'G':
@@ -238,12 +258,6 @@ func (piece printfPiece) text(s *state, file file) string {
 			ino = st.Ino
 		}
 		return format(strconv.FormatUint(ino, 10))
-	case 'l':
-		return format(s.linkTarget(file))
-	case 'y':
-		return format(string(typeLetter(file.fi.Mode())))
-	case 'Y':
-		return format(string(targetType(s, file)))
 	case 'a', 'c', 't', 'A', 'C', 'T', 'B':
 		return format(timeString(s, file, piece))
 	}
@@ -298,10 +312,10 @@ func timeComponent(k string, t time.Time) string {
 // symbolic link, N when it's broken, L when it loops, and ? for any other
 // failure.
 func targetType(s *state, file file) byte {
-	if file.fi.Mode()&fs.ModeSymlink == 0 {
-		return typeLetter(file.fi.Mode())
+	if file.Type()&fs.ModeSymlink == 0 {
+		return typeLetter(file.Type())
 	}
-	fi, err := fs.Stat(s.p.FS, file.fsName)
+	fi, err := fs.Stat(s.p.FS, file.FSName)
 	if err != nil {
 		switch {
 		case isNotExist(err):
@@ -401,7 +415,7 @@ func listFile(s *state, w io.Writer, f file) error {
 	line := fmt.Sprintf("%7d %6d %s %3d %-8s %-8s %8s %s %s",
 		st.Ino, blocks, filemode.String(f.fi.Mode()), nlink,
 		s.usernames.User(uint64(uid)), s.usernames.Group(uint64(gid)),
-		sizefmt.ByteSpec.Format(f.fi.Size()), lsTime(s, date), quoteName(f.name))
+		sizefmt.ByteSpec.Format(f.fi.Size()), lsTime(s, date), quoteName(f.Name))
 	if f.fi.Mode()&fs.ModeSymlink != 0 {
 		if target := s.linkTarget(f); target != "" {
 			line += " -> " + quoteName(target)

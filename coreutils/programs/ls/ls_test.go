@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -2688,5 +2689,143 @@ func TestBlocksOfSaturates(t *testing.T) {
 		if got := blocksOf(fakeInfo{size: test.size}); got != test.want {
 			t.Errorf("blocksOf(size %d) = %d, want %d", test.size, got, test.want)
 		}
+	}
+}
+
+// statCounter counts the stats a file system is asked for.
+type statCounter struct {
+	fsx.MemoryFS
+	stats map[string]int
+}
+
+func (c *statCounter) Stat(name string) (fs.FileInfo, error) {
+	c.stats[name]++
+	return fs.Stat(c.MemoryFS, name)
+}
+
+func (c *statCounter) Lstat(name string) (fs.FileInfo, error) {
+	c.stats[name]++
+	return c.MemoryFS.Lstat(name)
+}
+
+// TestRunStats checks which entries of a directory the options stat, and
+// that each is stat'ed once.
+func TestRunStats(t *testing.T) {
+	both := []string{"dir/a", "dir/sub"}
+	tests := []struct {
+		args []string
+		want []string // the entries stat'ed
+	}{
+		{args: nil},
+		{args: []string{"-l"}, want: both},
+		{args: []string{"-s"}, want: both},
+		{args: []string{"-i"}, want: both},
+		{args: []string{"-S"}, want: both},
+		{args: []string{"-t"}, want: both},
+		{args: []string{"-lt"}, want: both},
+		// A directory takes its indicator from its type alone.
+		{args: []string{"-F"}, want: []string{"dir/a"}},
+		{args: []string{"-p"}},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%v", tt.args), func(t *testing.T) {
+			c := &statCounter{
+				MemoryFS: fsx.MemoryFS{"dir/a": {}, "dir/sub/b": {}},
+				stats:    map[string]int{},
+			}
+			rt := &coreutils.Runtime{
+				Stdin:   strings.NewReader(""),
+				Stdout:  new(bytes.Buffer),
+				Stderr:  new(bytes.Buffer),
+				FS:      c,
+				Environ: func() []string { return nil },
+			}
+			if err := New(rt).Run(t.Context(), append(tt.args, "dir")...); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			var got []string
+			for _, child := range both {
+				if n := c.stats[child]; n > 0 {
+					got = append(got, child)
+					if n > 1 {
+						t.Errorf("%s stat'ed %d times", child, n)
+					}
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("stat'ed %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// failingStatFS fails the stats of one file, like one removed after its
+// directory was read.
+type failingStatFS struct {
+	fsx.MemoryFS
+	fail string
+}
+
+func (f failingStatFS) Lstat(name string) (fs.FileInfo, error) {
+	if name == f.fail {
+		return nil, &fs.PathError{Op: "lstat", Path: name, Err: fs.ErrNotExist}
+	}
+	return f.MemoryFS.Lstat(name)
+}
+
+// TestRunStatError checks that an entry whose stat fails is reported and
+// left out of the listings that read its information, and listed from its
+// name alone otherwise.
+func TestRunStatError(t *testing.T) {
+	tests := []struct {
+		args   []string
+		stdout string
+		stderr string
+	}{
+		{
+			args:   []string{"-1s"},
+			stdout: "total 1\n1 b\n",
+			stderr: "ls: cannot access 'dir/a': file does not exist\n",
+		},
+		{
+			args:   []string{"-n"},
+			stdout: "total 1\n-rw-r--r-- 1 0 0 2 Jan  2  2020 b\n",
+			stderr: "ls: cannot access 'dir/a': file does not exist\n",
+		},
+		{
+			args:   []string{"-F"},
+			stdout: "b\n",
+			stderr: "ls: cannot access 'dir/a': file does not exist\n",
+		},
+		{args: []string{"-1"}, stdout: "a\nb\n"},
+		{args: []string{"-p"}, stdout: "a\nb\n"},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%v", tt.args), func(t *testing.T) {
+			stdout, stderr := new(bytes.Buffer), new(bytes.Buffer)
+			rt := &coreutils.Runtime{
+				Stdout: stdout,
+				Stderr: stderr,
+				FS: failingStatFS{MemoryFS: fsx.MemoryFS{
+					"dir/a": {},
+					"dir/b": {Data: []byte("hi"), Mode: 0o644, ModTime: time.Date(2020, 1, 2, 12, 0, 0, 0, time.UTC)},
+				}, fail: "dir/a"},
+				Environ: func() []string { return nil },
+			}
+			err := New(rt).Run(t.Context(), append(tt.args, "dir")...)
+			want := 0
+			if tt.stderr != "" {
+				want = 1
+			}
+			if code := testutil.ExitCode(t, err); code != want {
+				t.Errorf("exit status = %d, want %d", code, want)
+			}
+			if got := stderr.String(); got != tt.stderr {
+				t.Errorf("stderr = %q, want %q", got, tt.stderr)
+			}
+			if got := stdout.String(); got != tt.stdout {
+				t.Errorf("stdout = %q, want %q", got, tt.stdout)
+			}
+		})
 	}
 }

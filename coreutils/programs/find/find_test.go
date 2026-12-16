@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -1130,10 +1131,8 @@ func TestRunWriteErrorOnce(t *testing.T) {
 	}
 }
 
-// failingWriter fails every write.
-type failingWriter struct{}
-
-func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken") }
+// TestRunDiagnosticOrder checks that a diagnostic comes after the lines
+// written before it, though the output is buffered.
 func TestRunDiagnosticOrder(t *testing.T) {
 	out := new(bytes.Buffer)
 	rt := &coreutils.Runtime{Stdout: out, Stderr: out, FS: fsx.MemoryFS{"a": {}, "b": {}}, Clock: func() time.Time { return testNow }}
@@ -1145,3 +1144,77 @@ func TestRunDiagnosticOrder(t *testing.T) {
 		t.Errorf("output = %q, want %q", got, want)
 	}
 }
+
+// failingWriter fails every write.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken") }
+
+// TestRunUnsearchableDir checks the entries of a directory which can be read
+// but not searched: an expression reading their information reports each
+// once and never visits them, while one reading only names visits them, as
+// GNU find does, and reports the subdirectory it can't enter once.
+func TestRunUnsearchableDir(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs the search permission of directories to be enforced")
+	}
+	tests := []struct {
+		name    string
+		args    []string
+		want    string
+		wantErr string
+	}{
+		{
+			name: "an expression reading the information",
+			args: []string{"t", "-printf", "%p %s\n"},
+			want: "t 0\nt/d 0\n",
+			wantErr: "find: 't/d/a': permission denied\n" +
+				"find: 't/d/l': permission denied\n" +
+				"find: 't/d/sub': permission denied\n",
+		},
+		{
+			name:    "an expression reading only names",
+			args:    []string{"t", "-name", "a"},
+			want:    "t/d/a\n",
+			wantErr: "find: 't/d/sub': permission denied\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			d := filepath.Join(dir, "t", "d")
+			if err := os.MkdirAll(filepath.Join(d, "sub"), 0o755); err != nil {
+				t.Fatalf("MkdirAll() error = %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(d, "a"), nil, 0o644); err != nil {
+				t.Fatalf("WriteFile() error = %v", err)
+			}
+			if err := os.Symlink("a", filepath.Join(d, "l")); err != nil {
+				t.Fatalf("Symlink() error = %v", err)
+			}
+			if err := os.Chmod(d, 0o644); err != nil {
+				t.Fatalf("Chmod() error = %v", err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(d, 0o755) })
+			stdout, stderr := new(bytes.Buffer), new(bytes.Buffer)
+			rt := &coreutils.Runtime{Stdout: stdout, Stderr: stderr, FS: fsx.SystemFS(dir)}
+			err := New(rt).Run(t.Context(), test.args...)
+			if exitErr, ok := errors.AsType[*coreutils.ExitError](err); !ok || exitErr.Code != 1 {
+				t.Errorf("Run() error = %v, want exit status 1", err)
+			}
+			// The sizes of directories vary between file systems.
+			got := stdout.String()
+			if strings.HasPrefix(test.args[1], "-printf") {
+				got = sizeRe.ReplaceAllString(got, " 0\n")
+			}
+			if got != test.want {
+				t.Errorf("Run() stdout = %q, want %q", got, test.want)
+			}
+			if got := stderr.String(); got != test.wantErr {
+				t.Errorf("Run() stderr = %q, want %q", got, test.wantErr)
+			}
+		})
+	}
+}
+
+var sizeRe = regexp.MustCompile(` [0-9]+\n`)

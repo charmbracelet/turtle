@@ -78,6 +78,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) (runErr error) {
 	if !action {
 		expr = andExpr{expr, printExpr{}}
 	}
+	needsInfo := expr.needsInfo()
 
 	s := &state{
 		p: p, ctx: ctx, opts: opts, now: p.Now(),
@@ -100,44 +101,41 @@ func (p *Prog) Run(ctx context.Context, args ...string) (runErr error) {
 		if quit {
 			break
 		}
+		visit := func(f file) (bool, error) {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			s.pruned = false
+			f.root = root
+			expr.eval(s, f)
+			if s.quit {
+				quit = true
+				return false, errQuit
+			}
+			return !s.pruned, nil
+		}
 		fsName := p.FsPath(root)
-		err := walk.Walk(ctx, p.FS, walk.Options{
+		wopts := walk.Options{
 			Follow:   opts.follow,
 			Depth:    opts.depth,
 			MaxDepth: opts.maxDepth,
 			MinDepth: opts.minDepth,
 			XDev:     opts.xdev,
 			Mount:    opts.mount,
-			OnError: func(name string, err error) error {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if opts.ignoreRace && errors.Is(err, fs.ErrNotExist) {
-					return nil
-				}
-				if msg, isDirErr := walk.DirError(name, err); isDirErr {
-					s.stdout.Errorf("%s", msg)
-				} else if perr, ok := errors.AsType[*fs.PathError](err); ok {
-					s.stdout.Errorf("'%s': %v", name, perr.Err)
-				} else {
-					s.stdout.Errorf("%v", err)
-				}
-				s.failed = true
-				return nil
-			},
-		}, root, fsName, func(name, fsName string, fi fs.FileInfo, depth int) (bool, error) {
-			if err := ctx.Err(); err != nil {
-				return false, err
-			}
-			s.pruned = false
-			e := file{root: root, name: name, fsName: fsName, fi: fi, depth: depth}
-			expr.eval(s, e)
-			if s.quit {
-				quit = true
-				return false, errQuit
-			}
-			return !s.pruned, nil
-		})
+			OnError:  s.onError,
+		}
+		var err error
+		if needsInfo {
+			// Every file is stat'ed before it's visited, so one that can't
+			// be is reported once and not evaluated.
+			err = walk.Walk(ctx, p.FS, wopts, root, fsName, func(name, fsName string, fi fs.FileInfo, depth int) (bool, error) {
+				return visit(file{Name: name, FSName: fsName, Depth: depth, typ: fi.Mode().Type(), fi: fi})
+			})
+		} else {
+			err = walk.WalkEntries(ctx, p.FS, wopts, root, fsName, func(e *walk.Entry) (bool, error) {
+				return visit(file{Name: e.Name, FSName: e.FSName, Depth: e.Depth, typ: e.Type()})
+			})
+		}
 		if errors.Is(err, errQuit) {
 			break
 		}
@@ -154,6 +152,25 @@ func (p *Prog) Run(ctx context.Context, args ...string) (runErr error) {
 	if s.failed || s.execFailed {
 		return &coreutils.ExitError{Code: 1}
 	}
+	return nil
+}
+
+// onError reports an error met on a file of the traversal.
+func (s *state) onError(name string, err error) error {
+	if s.ctx.Err() != nil {
+		return s.ctx.Err()
+	}
+	if s.opts.ignoreRace && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if msg, isDirErr := walk.DirError(name, err); isDirErr {
+		s.stdout.Errorf("%s", msg)
+	} else if perr, ok := errors.AsType[*fs.PathError](err); ok {
+		s.stdout.Errorf("'%s': %v", name, perr.Err)
+	} else {
+		s.stdout.Errorf("%v", err)
+	}
+	s.failed = true
 	return nil
 }
 
@@ -286,7 +303,7 @@ func (s *state) out(name string) io.Writer {
 // linkTarget returns what a symbolic link points at, or the empty string
 // when it can't be read.
 func (s *state) linkTarget(f file) string {
-	target, err := fs.ReadLink(s.p.FS, f.fsName)
+	target, err := fs.ReadLink(s.p.FS, f.FSName)
 	if err != nil {
 		return ""
 	}
