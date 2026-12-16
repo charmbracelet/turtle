@@ -1,11 +1,11 @@
 package xargs
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"charm.land/turtle/coreutils"
@@ -1378,84 +1378,161 @@ func (r *cancelingTty) Read(p []byte) (int, error) {
 	return 1, nil
 }
 
-func TestParseContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	data := []byte(strings.Repeat("a", 3*checkEvery))
-
-	t.Run("tokenize", func(t *testing.T) {
-		t.Parallel()
-		if _, err := tokenize(ctx, data, ""); !errors.Is(err, context.Canceled) {
-			t.Errorf("tokenize() error = %v, want context.Canceled", err)
-		}
-	})
-
-	t.Run("splitLines", func(t *testing.T) {
-		t.Parallel()
-		if _, err := splitLines(ctx, data, ""); !errors.Is(err, context.Canceled) {
-			t.Errorf("splitLines() error = %v, want context.Canceled", err)
-		}
-	})
-
-	t.Run("splitLogicalLines", func(t *testing.T) {
-		t.Parallel()
-		if _, err := splitLogicalLines(ctx, data, ""); !errors.Is(err, context.Canceled) {
-			t.Errorf("splitLogicalLines() error = %v, want context.Canceled", err)
-		}
-	})
-
-	t.Run("splitNull", func(t *testing.T) {
-		t.Parallel()
-		nulls := bytes.Repeat([]byte{0}, 3*checkEvery)
-		if _, err := splitNull(ctx, nulls); !errors.Is(err, context.Canceled) {
-			t.Errorf("splitNull() error = %v, want context.Canceled", err)
-		}
-	})
-
-	t.Run("trimTrailingBlanks", func(t *testing.T) {
-		t.Parallel()
-		blanks := append([]byte("a"), bytes.Repeat([]byte(" "), 3*checkEvery)...)
-		if _, _, err := trimTrailingBlanks(ctx, blanks); !errors.Is(err, context.Canceled) {
-			t.Errorf("trimTrailingBlanks() error = %v, want context.Canceled", err)
-		}
-	})
-
-	t.Run("trimLeadingBlanks", func(t *testing.T) {
-		t.Parallel()
-		blanks := append(bytes.Repeat([]byte(" "), 3*checkEvery), []byte("a")...)
-		if _, err := trimLeadingBlanks(ctx, blanks); !errors.Is(err, context.Canceled) {
-			t.Errorf("trimLeadingBlanks() error = %v, want context.Canceled", err)
-		}
-	})
-
-	t.Run("splitLogicalLines continuation", func(t *testing.T) {
-		t.Parallel()
-		parent, cancel := context.WithCancel(t.Context())
-		ctx := &cancelAfter{Context: parent, cancel: cancel}
-		data := bytes.NewBufferString("a          \n")
-		for range 500 {
-			data.WriteString("b          \n")
-		}
-		if _, err := splitLogicalLines(ctx, data.Bytes(), ""); !errors.Is(err, context.Canceled) {
-			t.Errorf("splitLogicalLines() error = %v, want context.Canceled", err)
-		}
-	})
-}
-
-// cancelAfter cancels itself on the second Err call, so tests can reach the
-// context checks deeper in the parsing loops.
-type cancelAfter struct {
-	context.Context
-	cancel context.CancelFunc
-	calls  int
-}
-
-func (c *cancelAfter) Err() error {
-	c.calls++
-	if c.calls == 2 {
-		c.cancel()
+func TestStreaming(t *testing.T) {
+	tests := []struct {
+		name          string
+		args          []string
+		first, second string
+		wantCmds      []string
+	}{
+		{"blanks", []string{"-n", "1"}, "a\n", "b\n", []string{"echo a", "echo b"}},
+		{"lines", []string{"-L", "1"}, "a\n", "b\n", []string{"echo a", "echo b"}},
+		{"replace", []string{"-I", "{}", "echo", "[{}]"}, "a\n", "b\n", []string{"echo [a]", "echo [b]"}},
+		{"null", []string{"-0", "-n", "1"}, "a\x00", "b\x00", []string{"echo a", "echo b"}},
+		{"delimiter", []string{"-d", ",", "-n", "1"}, "a,", "b", []string{"echo a", "echo b"}},
 	}
-	return c.Context.Err()
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			r, w := io.Pipe()
+			ran := make(chan string, 2)
+			p := New(&coreutils.Runtime{
+				Stdin:  r,
+				Stderr: io.Discard,
+				Exec: func(_ context.Context, opts coreutils.ExecOpts) (int, error) {
+					ran <- strings.Join(append([]string{opts.Name}, opts.Args...), " ")
+					return 0, nil
+				},
+			})
+			done := make(chan error, 1)
+			go func() { done <- p.Run(t.Context(), test.args...) }()
+
+			if _, err := io.WriteString(w, test.first); err != nil {
+				t.Fatal(err)
+			}
+			// The first command runs while the input is still open.
+			if got := <-ran; got != test.wantCmds[0] {
+				t.Errorf("first command = %q, want %q", got, test.wantCmds[0])
+			}
+			if _, err := io.WriteString(w, test.second); err != nil {
+				t.Fatal(err)
+			}
+			w.Close()
+			if err := <-done; err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if got := <-ran; got != test.wantCmds[1] {
+				t.Errorf("second command = %q, want %q", got, test.wantCmds[1])
+			}
+		})
+	}
+}
+
+// endlessReader reads an endless run of "y\n" lines, counting the bytes.
+type endlessReader struct{ n atomic.Int64 }
+
+func (r *endlessReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = "y\n"[i%2]
+	}
+	n := len(p) &^ 1
+	r.n.Add(int64(n))
+	return n, nil
+}
+
+func TestBoundedInput(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"default size", nil},
+		{"max args", []string{"-n", "1000"}},
+		{"max lines", []string{"-L", "1000"}},
+		{"replace", []string{"-I", "{}"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			in := &endlessReader{}
+			var (
+				calls int
+				read  int64
+			)
+			p := New(&coreutils.Runtime{
+				Stdin:  in,
+				Stderr: io.Discard,
+				Exec: func(context.Context, coreutils.ExecOpts) (int, error) {
+					if calls++; calls == 1 {
+						read = in.n.Load()
+					}
+					if calls == 3 {
+						cancel()
+					}
+					return 0, nil
+				},
+			})
+			if err := p.Run(ctx, test.args...); !errors.Is(err, context.Canceled) {
+				t.Fatalf("Run() error = %v, want context.Canceled", err)
+			}
+			// About one command line plus a read buffer is consumed
+			// before the first command runs.
+			if limit := int64(maxLen + 128<<10); read > limit {
+				t.Errorf("read %d bytes before the first command, want at most %d", read, limit)
+			}
+		})
+	}
+}
+
+// cancelingReader reads an endless item, canceling the context once limit
+// bytes were read.
+type cancelingReader struct {
+	cancel context.CancelFunc
+	limit  int
+	n      int
+}
+
+func (r *cancelingReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
+	}
+	if r.n += len(p); r.n >= r.limit {
+		r.cancel()
+	}
+	return len(p), nil
+}
+
+func TestCancelMidItem(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"blanks", nil},
+		{"lines", []string{"-L", "1"}},
+		{"replace", []string{"-I", "{}"}},
+		{"null", []string{"-0"}},
+		{"delimiter", []string{"-d", ","}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			exec := newExec()
+			p := New(&coreutils.Runtime{
+				Stdin:  &cancelingReader{cancel: cancel, limit: 1 << 20},
+				Stderr: io.Discard,
+				Exec:   exec.exec,
+			})
+			if err := p.Run(ctx, test.args...); !errors.Is(err, context.Canceled) {
+				t.Fatalf("Run() error = %v, want context.Canceled", err)
+			}
+			if len(exec.commands) > 0 {
+				t.Errorf("commands = %q, want none", exec.commands)
+			}
+		})
+	}
 }
 
 func TestHelpVersion(t *testing.T) {

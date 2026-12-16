@@ -13,13 +13,13 @@
 package xargs
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -40,10 +40,6 @@ const maxLen = 1 << 20
 // lineMax is the command line length used when -n is given without -s, as
 // the -n option requires.
 const lineMax = 2048
-
-// checkEvery is how often the input parsing loops check the context, so a
-// huge single record doesn't delay returning.
-const checkEvery = 4096
 
 // Prog is the xargs core utility.
 type Prog struct {
@@ -92,71 +88,214 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		utility, operands = operands[0], operands[1:]
 	}
 
-	items, err := p.readArgs(ctx, opts)
+	in, err := input.Open(p.Runtime, ctx, input.New(inputArg(opts)))
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		stdopts.Errorf(p.Runtime, "xargs", "%v", err)
+		stdopts.Errorf(p.Runtime, "xargs", "%s: %v", inputName(opts), patherr.Unwrap(err))
 		return &coreutils.ExitError{Code: 1}
 	}
+	defer in.Close()
 
-	// A failure to assemble a command line stops the processing after the
-	// invocations that could be assembled have run.
-	cmds, splitErr := splitCommands(items, utility, operands, opts)
+	c := &command{prog: p, utility: utility, initial: operands, opts: opts, ok: true}
+	build := c.buildGroups
+	if opts.replstr != "" {
+		build = c.buildReplace
+	}
+	if err := build(ctx, newTokenizer(in, opts)); err != nil {
+		return err
+	}
+	if !c.ok {
+		return &coreutils.ExitError{Code: 123}
+	}
+	return nil
+}
+
+// command assembles the command lines from the input items and runs each
+// as soon as it's complete, so the input is never held in memory at once.
+type command struct {
+	prog    *Prog
+	utility string
+	initial []string
+	opts    options
+	ok      bool // whether every invocation exited with status 0
+}
+
+// buildReplace runs a command line per item, with the -I replacements made
+// in the initial arguments.
+func (c *command) buildReplace(ctx context.Context, tok *tokenizer) error {
+	read := false
+	for {
+		item, err := c.next(ctx, tok)
+		if errors.Is(err, io.EOF) {
+			return c.runEmpty(ctx, read)
+		}
+		if err != nil {
+			return err
+		}
+		read = true
+		arg := string(item)
+		args, replaced := replaceArgs(c.initial, c.opts.replstr, arg)
+		if !replaced {
+			args = append(args, arg)
+		}
+		if cmdLen(c.utility, args) >= c.opts.size {
+			return c.fail("argument line too long")
+		}
+		if err := c.run(ctx, args); err != nil {
+			return err
+		}
+	}
+}
+
+// buildGroups runs the items in groups bounded by -n, -L and -s. A command
+// line that can't be assembled stops the processing after the earlier ones
+// have run.
+func (c *command) buildGroups(ctx context.Context, tok *tokenizer) error {
+	limit := max(c.opts.maxArgs, c.opts.maxLines)
+	g := &group{room: c.opts.size - cmdLen(c.utility, c.initial)}
+	read := false
+	for {
+		item, err := c.next(ctx, tok)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		read = true
+		if n := len(g.ends); n > 0 && !g.fits(item) {
+			// -x fails a group smaller than the -n or -L count while
+			// items remain.
+			if c.opts.exitIfBig() && limit > 0 && n < limit {
+				return c.fail("command line too long")
+			}
+			if err := c.run(ctx, g.args(c.initial)); err != nil {
+				return err
+			}
+		}
+		if !g.fits(item) {
+			return c.fail("argument line too long")
+		}
+		g.add(item)
+		if limit > 0 && len(g.ends) == limit {
+			if err := c.run(ctx, g.args(c.initial)); err != nil {
+				return err
+			}
+		}
+	}
+	if len(g.ends) > 0 {
+		return c.run(ctx, g.args(c.initial))
+	}
+	return c.runEmpty(ctx, read)
+}
+
+// group gathers the items of a command line.
+type group struct {
+	data   []byte // the items, back to back
+	ends   []int  // where each item ends in data
+	length int    // the command line length the items take
+	room   int    // the command line length left for the items
+}
+
+func (g *group) fits(item []byte) bool {
+	return g.length+len(item)+1 < g.room
+}
+
+func (g *group) add(item []byte) {
+	g.data = append(g.data, item...)
+	g.ends = append(g.ends, len(g.data))
+	g.length += len(item) + 1
+}
+
+// args returns initial followed by the items, and empties g.
+func (g *group) args(initial []string) []string {
+	args := append(make([]string, 0, len(initial)+len(g.ends)), initial...)
+	// One string per group, sliced per item: one allocation per group, not per item.
+	s, start := string(g.data), 0
+	for _, end := range g.ends {
+		args, start = append(args, s[start:end]), end
+	}
+	g.data, g.ends, g.length = g.data[:0], g.ends[:0], 0
+	return args
+}
+
+// next returns the next item, or io.EOF at the end of the input.
+func (c *command) next(ctx context.Context, tok *tokenizer) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	item, err := tok.Next()
+	switch {
+	case err == nil || errors.Is(err, io.EOF):
+		return item, err
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	default:
+		return nil, c.fail(fmt.Sprintf("%s: %v", inputName(c.opts), patherr.Unwrap(err)))
+	}
+}
+
+// runEmpty runs the utility once with no extra arguments when no items
+// were read, unless -r is given.
+func (c *command) runEmpty(ctx context.Context, read bool) error {
+	switch {
+	case read || c.opts.noRun:
+		return nil
+	case cmdLen(c.utility, c.initial) >= c.opts.size:
+		return c.fail("argument line too long")
+	default:
+		return c.run(ctx, slices.Clone(c.initial))
+	}
+}
+
+// fail reports a command line that can't be assembled or read.
+func (c *command) fail(msg string) error {
+	stdopts.Errorf(c.prog.Runtime, "xargs", "%s", msg)
+	return &coreutils.ExitError{Code: 1}
+}
+
+// run invokes the utility with args, after tracing and prompting as the
+// options require. An invocation that exits with 255 or 125, or that can't
+// be run at all, stops the processing with the error returned.
+func (c *command) run(ctx context.Context, args []string) error {
+	p, utility := c.prog, c.utility
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
-	ok := true
-	for _, args := range cmds {
-		if err := ctx.Err(); err != nil {
-			return err
+	if c.opts.trace || c.opts.prompt {
+		p.trace(utility, args, c.opts.prompt)
+	}
+	if c.opts.prompt {
+		yes, err := p.ask()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
 		}
-		if opts.trace || opts.prompt {
-			p.trace(utility, args, opts.prompt)
-		}
-		if opts.prompt {
-			yes, err := p.ask()
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
-			}
-			if err != nil {
-				stdopts.Errorf(p.Runtime, "xargs", "%v", err)
-				return &coreutils.ExitError{Code: 1}
-			}
-			if !yes {
-				continue
-			}
-		}
-		status, err := p.Exec(ctx, coreutils.ExecOpts{Name: utility, Args: args, Env: p.EnvList()})
 		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
-			}
-			stdopts.Errorf(p.Runtime, "xargs", "%s: %v", utility, err)
-			return &coreutils.ExitError{Code: status}
+			return c.fail(err.Error())
 		}
-		switch status {
-		case 0:
-		case 125:
-			// An exit status of 125 means the utility was terminated by
-			// a signal, so like 255 it stops the processing.
-			stdopts.Errorf(p.Runtime, "xargs", "%s exited with status 125", utility)
-			return &coreutils.ExitError{Code: 125}
-		case 255:
-			stdopts.Errorf(p.Runtime, "xargs", "%s exited with status 255", utility)
-			return &coreutils.ExitError{Code: 124}
-		default:
-			ok = false
+		if !yes {
+			return nil
 		}
 	}
-	if splitErr != nil {
-		stdopts.Errorf(p.Runtime, "xargs", "%v", splitErr)
-		return &coreutils.ExitError{Code: 1}
+	status, err := p.Exec(ctx, coreutils.ExecOpts{Name: utility, Args: args, Env: p.EnvList()})
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		stdopts.Errorf(p.Runtime, "xargs", "%s: %v", utility, err)
+		return &coreutils.ExitError{Code: status}
 	}
-	if !ok {
-		return &coreutils.ExitError{Code: 123}
+	switch status {
+	case 0:
+	case 125:
+		// An exit status of 125 means the utility was terminated by a
+		// signal, so like 255 it stops the processing.
+		stdopts.Errorf(p.Runtime, "xargs", "%s exited with status 125", utility)
+		return &coreutils.ExitError{Code: 125}
+	case 255:
+		stdopts.Errorf(p.Runtime, "xargs", "%s exited with status 255", utility)
+		return &coreutils.ExitError{Code: 124}
+	default:
+		c.ok = false
 	}
 	return nil
 }
@@ -218,47 +357,21 @@ func readLine(r io.Reader) ([]byte, error) {
 	}
 }
 
-// readArgs reads the arguments of the invocations from the input source,
-// the file of the -a option or the standard input, delimited as the options
-// require, and stops at the logical end-of-file string when it's enabled.
-// Null- and delimiter-separated input isn't checked for it, as the -0 and
-// -d options disable the string.
-func (p *Prog) readArgs(ctx context.Context, opts options) ([]string, error) {
-	name := opts.argFile
+// inputArg returns the input source operand: the file of the -a option, or
+// "-" for the standard input.
+func inputArg(opts options) string {
 	if !opts.argGiven {
-		name = "-"
+		return "-"
 	}
-	data, err := input.ReadAll(p.Runtime, ctx, name)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %v", inputName(opts.argFile, opts.argGiven), patherr.Unwrap(err))
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	eof := opts.eof
-	if opts.zero || opts.delimSet {
-		eof = ""
-	}
-	switch {
-	case opts.delimSet:
-		return splitDelim(ctx, data, opts.delim)
-	case opts.zero:
-		return splitNull(ctx, data)
-	case opts.replstr != "":
-		return splitLines(ctx, data, eof)
-	case opts.maxLines > 0:
-		return splitLogicalLines(ctx, data, eof)
-	default:
-		return tokenize(ctx, data, eof)
-	}
+	return opts.argFile
 }
 
 // inputName returns the name the input source has in diagnostics.
-func inputName(file string, given bool) string {
-	if !given || file == "-" {
-		return "standard input"
+func inputName(opts options) string {
+	if name := inputArg(opts); name != "-" {
+		return name
 	}
-	return file
+	return "standard input"
 }
 
 // options holds the parsed command line options.
@@ -479,101 +592,19 @@ func parseDigits(value string) (int, error) {
 	return n, nil
 }
 
-// splitCommands splits the input arguments into the argument lists of each
-// invocation, as the options require: one argument per invocation with -I,
-// and groups bounded by -n, -L and -s otherwise. When no arguments were
-// read, the utility runs once with no extra arguments, unless -r is given.
-// A command line that can't be assembled stops the splitting, with the
-// commands assembled so far returned along with the error.
-func splitCommands(items []string, utility string, initial []string, opts options) ([][]string, error) {
-	if len(items) == 0 {
-		if opts.noRun {
-			return nil, nil
-		}
-		if cmdLen(utility, initial) >= opts.size {
-			return nil, errors.New("argument line too long")
-		}
-		return [][]string{initial}, nil
-	}
-	if opts.replstr != "" {
-		return replaceCommands(items, utility, initial, opts)
-	}
-	groups, err := groupItems(items, cmdLen(utility, initial), opts)
-	cmds := make([][]string, len(groups))
-	for i, group := range groups {
-		args := make([]string, 0, len(initial)+len(group))
-		args = append(args, initial...)
-		args = append(args, group...)
-		cmds[i] = args
-	}
-	return cmds, err
-}
-
-// replaceCommands builds one invocation per input argument, replacing every
-// occurrence of the replacement string in the initial arguments, and
-// appending the input argument when none is replaced. Each command must fit
-// the size limit, since -I forces -x on; the commands built so far are
-// returned along with the error when one doesn't.
-func replaceCommands(items []string, utility string, initial []string, opts options) ([][]string, error) {
-	cmds := make([][]string, 0, len(items))
-	for _, item := range items {
-		args, replaced := replaceArgs(initial, opts.replstr, item)
-		if !replaced {
-			args = append(args, item)
-		}
-		if cmdLen(utility, args) >= opts.size {
-			return cmds, errors.New("argument line too long")
-		}
-		cmds = append(cmds, args)
-	}
-	return cmds, nil
-}
-
-// replaceArgs replaces every occurrence of replstr in the initial arguments
-// with item, reporting whether any replacement happened.
+// replaceArgs returns a copy of the initial arguments, with every
+// occurrence of replstr replaced with item, and reports whether any was.
 func replaceArgs(initial []string, replstr, item string) ([]string, bool) {
-	args := make([]string, len(initial))
+	dst := make([]string, 0, len(initial)+1)
 	replaced := false
-	for i, arg := range initial {
+	for _, arg := range initial {
 		if strings.Contains(arg, replstr) {
-			args[i] = strings.ReplaceAll(arg, replstr, item)
+			arg = strings.ReplaceAll(arg, replstr, item)
 			replaced = true
-		} else {
-			args[i] = arg
 		}
+		dst = append(dst, arg)
 	}
-	return args, replaced
-}
-
-// groupItems groups the input arguments into the argument lists of each
-// invocation, as many as the -n or -L options allow and the -s size fits,
-// base being the length of the utility and its initial arguments. An
-// argument that can't fit alone fails, and -x also fails a group smaller
-// than the -n or -L count while arguments remain. The groups assembled so
-// far are returned along with the error.
-func groupItems(items []string, base int, opts options) ([][]string, error) {
-	limit := max(opts.maxArgs, opts.maxLines)
-	var groups [][]string
-	for len(items) > 0 {
-		var (
-			group  []string
-			length = base
-		)
-		for len(items) > 0 && (limit == 0 || len(group) < limit) &&
-			length+len(items[0])+1 < opts.size {
-			length += len(items[0]) + 1
-			group = append(group, items[0])
-			items = items[1:]
-		}
-		if len(group) == 0 {
-			return groups, errors.New("argument line too long")
-		}
-		if opts.exitIfBig() && len(items) > 0 && limit > 0 && len(group) < limit {
-			return groups, errors.New("command line too long")
-		}
-		groups = append(groups, group)
-	}
-	return groups, nil
+	return dst, replaced
 }
 
 // cmdLen returns the length of a command line: the size in bytes of the
@@ -659,313 +690,6 @@ func isDigit(c byte, base int) bool {
 	default:
 		return false
 	}
-}
-
-// splitDelim splits the input at every occurrence of the delimiter byte of
-// the -d option, as GNU xargs does: every character is taken literally, each
-// delimiter terminates an argument, and a final run of bytes without one is
-// still used as the last argument. Parsing stops when ctx is done.
-func splitDelim(ctx context.Context, data []byte, delim byte) ([]string, error) {
-	var items []string
-	start := 0
-	for i := range data {
-		if i%checkEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
-		if data[i] == delim {
-			items = append(items, string(data[start:i]))
-			start = i + 1
-		}
-	}
-	if start < len(data) {
-		items = append(items, string(data[start:]))
-	}
-	return items, nil
-}
-
-// splitNull splits the input at every null byte, as the -0 option requires.
-// The trailing bytes are dropped when the input doesn't end in a null byte,
-// as they can signal incomplete data. Parsing stops when ctx is done.
-func splitNull(ctx context.Context, data []byte) ([]string, error) {
-	if len(data) > 0 && data[len(data)-1] != 0 {
-		if i := bytes.LastIndexByte(data, 0); i >= 0 {
-			data = data[:i+1]
-		} else {
-			data = nil
-		}
-	}
-	var items []string
-	start := 0
-	for i := 0; i < len(data); i++ {
-		if i%checkEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
-		if data[i] == 0 {
-			items = append(items, string(data[start:i]))
-			start = i + 1
-		}
-	}
-	if start < len(data) {
-		items = append(items, string(data[start:]))
-	}
-	return items, nil
-}
-
-// tokenize splits the input into arguments delimited by unquoted and
-// unescaped blanks and newlines. Double quotes and apostrophes quote the
-// characters they enclose, a backslash escapes any character, and multiple
-// adjacent delimiters are treated as a single one. Reading stops at the
-// logical end-of-file string, when given, and when ctx is done.
-func tokenize(ctx context.Context, data []byte, eof string) ([]string, error) {
-	var (
-		args    []string
-		arg     []byte
-		started bool
-		stopped bool
-		quote   byte
-	)
-	flush := func() error {
-		if !started {
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if eof != "" && string(arg) == eof {
-			stopped = true
-			return nil
-		}
-		args = append(args, string(arg))
-		arg, started = arg[:0], false
-		return nil
-	}
-	for i := 0; i < len(data) && !stopped; i++ {
-		if i%checkEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
-		c := data[i]
-		switch {
-		case quote != 0:
-			switch c {
-			case '\n': // a <newline> can't be quoted: it ends the argument
-				quote = 0
-				if err := flush(); err != nil {
-					return nil, err
-				}
-			case quote:
-				quote = 0
-			default:
-				arg = append(arg, c)
-			}
-		case c == '"' || c == '\'':
-			quote, started = c, true
-		case c == '\\':
-			started = true
-			if i+1 < len(data) {
-				i++
-				arg = append(arg, data[i])
-			} else {
-				arg = append(arg, '\\')
-			}
-		case c == ' ' || c == '\t' || c == '\n':
-			if err := flush(); err != nil {
-				return nil, err
-			}
-		default:
-			started = true
-			arg = append(arg, c)
-		}
-	}
-	if err := flush(); err != nil {
-		return nil, err
-	}
-	return args, nil
-}
-
-// splitLines splits the input into one argument per line, as the -I option
-// requires: arguments are delimited only by newlines not escaped by a
-// backslash, empty lines are ignored, and the blanks at the beginning of
-// each line are ignored. Reading stops at the logical end-of-file string,
-// when given, and when ctx is done.
-func splitLines(ctx context.Context, data []byte, eof string) ([]string, error) {
-	var (
-		args    []string
-		line    []byte
-		stopped bool
-	)
-	flush := func() error {
-		if len(line) == 0 {
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		content, err := trimLeadingBlanks(ctx, line)
-		if err != nil {
-			return err
-		}
-		if len(content) == 0 {
-			line = line[:0]
-			return nil
-		}
-		if eof != "" && string(content) == eof {
-			stopped = true
-			return nil
-		}
-		args = append(args, string(content))
-		line = line[:0]
-		return nil
-	}
-	for i := 0; i < len(data) && !stopped; i++ {
-		if i%checkEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
-		if data[i] == '\n' && !escaped(data, i) {
-			if err := flush(); err != nil {
-				return nil, err
-			}
-		} else {
-			line = append(line, data[i])
-		}
-	}
-	if !stopped && len(line) > 0 {
-		if err := flush(); err != nil {
-			return nil, err
-		}
-	}
-	return args, nil
-}
-
-// splitLogicalLines splits the input into one argument per non-empty line,
-// as the -L option requires: empty lines are ignored, and a line ending in
-// unescaped blanks continues on the next non-empty line, dropping those
-// blanks and the newlines in between. Reading stops at the logical
-// end-of-file string, when given, and when ctx is done.
-func splitLogicalLines(ctx context.Context, data []byte, eof string) ([]string, error) {
-	var args []string
-	lines := rawLines(data)
-	for i := 0; i < len(lines); {
-		if i%checkEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
-		if len(lines[i]) == 0 {
-			i++
-			continue
-		}
-		var (
-			arg     []byte
-			checked int
-		)
-		arg = append(arg, lines[i]...)
-		i++
-		for {
-			trimmed, removed, err := trimTrailingBlanks(ctx, arg)
-			if err != nil {
-				return nil, err
-			}
-			if !removed {
-				break
-			}
-			arg = trimmed
-			for i < len(lines) && len(lines[i]) == 0 {
-				i++
-				if i%checkEvery == 0 {
-					if err := ctx.Err(); err != nil {
-						return nil, err
-					}
-				}
-			}
-			if i == len(lines) {
-				break
-			}
-			arg = append(arg, lines[i]...)
-			i++
-			if len(arg)-checked >= checkEvery {
-				checked = len(arg)
-				if err := ctx.Err(); err != nil {
-					return nil, err
-				}
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if len(arg) == 0 {
-			continue
-		}
-		if eof != "" && string(arg) == eof {
-			break
-		}
-		args = append(args, string(arg))
-	}
-	return args, nil
-}
-
-// rawLines splits data at each <newline>, keeping a last line that doesn't
-// end in one.
-func rawLines(data []byte) [][]byte {
-	if len(data) == 0 {
-		return nil
-	}
-	lines := bytes.Split(data, []byte{'\n'})
-	if data[len(data)-1] == '\n' {
-		lines = lines[:len(lines)-1]
-	}
-	return lines
-}
-
-// trimLeadingBlanks returns the line without its leading blanks. The scan
-// stops when ctx is done.
-func trimLeadingBlanks(ctx context.Context, line []byte) ([]byte, error) {
-	start := 0
-	for start < len(line) && isBlank(line[start]) {
-		start++
-		if start%checkEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return line[start:], nil
-}
-
-// trimTrailingBlanks returns the line without its trailing unescaped blanks,
-// reporting whether any was removed. The scan stops when ctx is done.
-func trimTrailingBlanks(ctx context.Context, line []byte) ([]byte, bool, error) {
-	end := len(line)
-	for end > 0 && isBlank(line[end-1]) && !escaped(line, end-1) {
-		end--
-		if end%checkEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, false, err
-			}
-		}
-	}
-	return line[:end], end != len(line), nil
-}
-
-// escaped reports whether the byte at position i is preceded by an odd
-// number of backslashes.
-func escaped(data []byte, i int) bool {
-	n := 0
-	for j := i - 1; j >= 0 && data[j] == '\\'; j-- {
-		n++
-	}
-	return n%2 == 1
-}
-
-func isBlank(c byte) bool {
-	return c == ' ' || c == '\t'
 }
 
 var _ coreutils.Program = (*Prog)(nil)
