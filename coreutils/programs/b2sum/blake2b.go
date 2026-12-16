@@ -119,42 +119,52 @@ func (b *blake2b) add(n int) {
 	b.t0, b.t1 = t, b.t1+carry
 }
 
+// compress keeps the working vector in locals, which the compiler holds in
+// registers, rather than in an array indexed by each G call.
 func (b *blake2b) compress(last bool) {
-	var v [16]uint64
-	copy(v[:8], b.h[:])
-	copy(v[8:], blake2bIV[:])
-	v[12] ^= b.t0
-	v[13] ^= b.t1
+	h := &b.h
+	v0, v1, v2, v3, v4, v5, v6, v7 := h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]
+	v8, v9, v10, v11 := blake2bIV[0], blake2bIV[1], blake2bIV[2], blake2bIV[3]
+	v12 := blake2bIV[4] ^ b.t0
+	v13 := blake2bIV[5] ^ b.t1
+	v14, v15 := blake2bIV[6], blake2bIV[7]
 	if last {
-		v[14] = ^v[14]
+		v14 = ^v14
 	}
 
 	var m [16]uint64
 	for i := range m {
 		m[i] = binary.LittleEndian.Uint64(b.buf[i*8:])
 	}
-	for _, s := range blake2bSigma {
-		g(&v, 0, 4, 8, 12, m[s[0]], m[s[1]])
-		g(&v, 1, 5, 9, 13, m[s[2]], m[s[3]])
-		g(&v, 2, 6, 10, 14, m[s[4]], m[s[5]])
-		g(&v, 3, 7, 11, 15, m[s[6]], m[s[7]])
-		g(&v, 0, 5, 10, 15, m[s[8]], m[s[9]])
-		g(&v, 1, 6, 11, 12, m[s[10]], m[s[11]])
-		g(&v, 2, 7, 8, 13, m[s[12]], m[s[13]])
-		g(&v, 3, 4, 9, 14, m[s[14]], m[s[15]])
+	for i := range blake2bSigma {
+		s := &blake2bSigma[i]
+		v0, v4, v8, v12 = g(v0, v4, v8, v12, m[s[0]], m[s[1]])
+		v1, v5, v9, v13 = g(v1, v5, v9, v13, m[s[2]], m[s[3]])
+		v2, v6, v10, v14 = g(v2, v6, v10, v14, m[s[4]], m[s[5]])
+		v3, v7, v11, v15 = g(v3, v7, v11, v15, m[s[6]], m[s[7]])
+		v0, v5, v10, v15 = g(v0, v5, v10, v15, m[s[8]], m[s[9]])
+		v1, v6, v11, v12 = g(v1, v6, v11, v12, m[s[10]], m[s[11]])
+		v2, v7, v8, v13 = g(v2, v7, v8, v13, m[s[12]], m[s[13]])
+		v3, v4, v9, v14 = g(v3, v4, v9, v14, m[s[14]], m[s[15]])
 	}
-	for i := range b.h {
-		b.h[i] ^= v[i] ^ v[i+8]
-	}
+	h[0] ^= v0 ^ v8
+	h[1] ^= v1 ^ v9
+	h[2] ^= v2 ^ v10
+	h[3] ^= v3 ^ v11
+	h[4] ^= v4 ^ v12
+	h[5] ^= v5 ^ v13
+	h[6] ^= v6 ^ v14
+	h[7] ^= v7 ^ v15
 }
 
-func g(v *[16]uint64, a, b, c, d int, x, y uint64) {
-	v[a] += v[b] + x
-	v[d] = bits.RotateLeft64(v[d]^v[a], -32)
-	v[c] += v[d]
-	v[b] = bits.RotateLeft64(v[b]^v[c], -24)
-	v[a] += v[b] + y
-	v[d] = bits.RotateLeft64(v[d]^v[a], -16)
-	v[c] += v[d]
-	v[b] = bits.RotateLeft64(v[b]^v[c], -63)
+func g(a, b, c, d, x, y uint64) (uint64, uint64, uint64, uint64) {
+	a += b + x
+	d = bits.RotateLeft64(d^a, -32)
+	c += d
+	b = bits.RotateLeft64(b^c, -24)
+	a += b + y
+	d = bits.RotateLeft64(d^a, -16)
+	c += d
+	b = bits.RotateLeft64(b^c, -63)
+	return a, b, c, d
 }

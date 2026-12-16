@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"sort"
 	"strings"
@@ -126,6 +127,21 @@ func TestSpyReader(t *testing.T) {
 	}
 	if r.Reads != 2 {
 		t.Errorf("Reads = %d, want 2", r.Reads)
+	}
+}
+
+func TestShortReader(t *testing.T) {
+	data := make([]byte, 1000)
+	for i := range data {
+		data[i] = byte(i)
+	}
+	r := &ShortReader{Data: data, Rand: rand.New(rand.NewPCG(1, 2))}
+	got, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(data) {
+		t.Errorf("ReadAll() = %d bytes, want the %d written", len(got), len(data))
 	}
 }
 

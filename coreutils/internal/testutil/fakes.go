@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"time"
 
 	"charm.land/turtle/fsx"
@@ -48,6 +49,26 @@ type SpyReader struct {
 func (r *SpyReader) Read([]byte) (int, error) {
 	r.Reads++
 	return 0, io.EOF
+}
+
+// ShortReader hands out Data in reads of random sizes drawn from Rand.
+type ShortReader struct {
+	Data []byte
+	Rand *rand.Rand
+}
+
+// Read implements io.Reader.
+func (r *ShortReader) Read(p []byte) (int, error) {
+	if len(r.Data) == 0 {
+		return 0, io.EOF
+	}
+	n := min(len(p), len(r.Data), 1+r.Rand.IntN(20))
+	if r.Rand.IntN(4) == 0 {
+		n = min(len(p), len(r.Data))
+	}
+	n = copy(p, r.Data[:n])
+	r.Data = r.Data[n:]
+	return n, nil
 }
 
 // CancelReader cancels its context on the first read, simulating a context

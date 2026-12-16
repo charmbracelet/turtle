@@ -16,6 +16,7 @@ import (
 	"crypto/sha3"
 	"crypto/sha512"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -406,27 +407,39 @@ type crc struct {
 	value uint32
 }
 
-// write updates the checksum with the given bytes.
+// write updates the checksum with the given bytes, eight at a time with the
+// slicing-by-8 tables.
 func (c *crc) write(data []byte) {
-	for _, b := range data {
-		c.value = c.value<<8 ^ crcTable[byte(c.value>>24)^b]
+	v := c.value
+	t := &crcTables
+	for len(data) >= 8 {
+		a := v ^ binary.BigEndian.Uint32(data)
+		v = t[7][a>>24] ^ t[6][byte(a>>16)] ^ t[5][byte(a>>8)] ^ t[4][byte(a)] ^
+			t[3][data[4]] ^ t[2][data[5]] ^ t[1][data[6]] ^ t[0][data[7]]
+		data = data[8:]
 	}
+	for _, b := range data {
+		v = v<<8 ^ t[0][byte(v>>24)^b]
+	}
+	c.value = v
 }
 
 // writeSize folds the size of the input into the checksum, as the length
 // octets of the algorithm, least significant first.
 func (c *crc) writeSize(size int64) {
 	for size > 0 {
-		c.value = c.value<<8 ^ crcTable[byte(c.value>>24)^byte(size)]
+		c.value = c.value<<8 ^ crcTables[0][byte(c.value>>24)^byte(size)]
 		size >>= 8
 	}
 }
 
-// crcTable is the lookup table of the polynomial of the ISO/IEC 8802-3
-// standard, as the cksum specification defines it.
-var crcTable = func() [256]uint32 {
-	var table [256]uint32
-	for i := range table {
+// crcTables are the slicing-by-8 lookup tables of the polynomial of the
+// ISO/IEC 8802-3 standard, as the cksum specification defines it. The first
+// is the plain bytewise table; table k advances a byte through k more zero
+// bytes.
+var crcTables = func() [8][256]uint32 {
+	var t [8][256]uint32
+	for i := range t[0] {
 		c := uint32(i) << 24
 		for range 8 {
 			if c&0x80000000 != 0 {
@@ -435,9 +448,15 @@ var crcTable = func() [256]uint32 {
 				c <<= 1
 			}
 		}
-		table[i] = c
+		t[0][i] = c
 	}
-	return table
+	for k := 1; k < 8; k++ {
+		for i := range t[k] {
+			p := t[k-1][i]
+			t[k][i] = p<<8 ^ t[0][p>>24]
+		}
+	}
+	return t
 }()
 
 // nameEscaper translates the characters which are escaped on output.
