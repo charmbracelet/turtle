@@ -4,7 +4,6 @@ package strings
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"strconv"
 	"unicode"
@@ -14,6 +13,7 @@ import (
 
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 )
@@ -42,6 +42,13 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	if len(operands) == 0 {
 		operands = []string{"-"}
 	}
+	w := output.Stdout(p.Runtime, "strings")
+	return w.Finish(1, p.run(ctx, w, opts, operands))
+}
+
+// run writes the strings of each operand to w, returning write errors
+// unreported.
+func (p *Prog) run(ctx context.Context, w *output.Writer, opts options, operands []string) error {
 	for _, name := range operands {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -49,71 +56,163 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		in := input.New(name)
 		r, err := input.Open(p.Runtime, ctx, in)
 		if err != nil {
-			stdopts.Errorf(p.Runtime, "strings", "%s: %v", name, patherr.Unwrap(err))
-			return &coreutils.ExitError{Code: 1}
+			return p.fail(w, "%s: %v", name, patherr.Unwrap(err))
 		}
-		data, readErr := io.ReadAll(r)
-		closeErr := r.Close()
-		if readErr != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			stdopts.Errorf(p.Runtime, "strings", "%s: %v", name, patherr.Unwrap(readErr))
-			return &coreutils.ExitError{Code: 1}
+		sc := &scanner{w: w, opts: opts, label: in.Label()}
+		err = sc.copy(r)
+		if cerr := r.Close(); err == nil {
+			err = cerr
 		}
-		if closeErr != nil {
-			stdopts.Errorf(p.Runtime, "strings", "%s: %v", name, patherr.Unwrap(closeErr))
-			return &coreutils.ExitError{Code: 1}
-		}
-		if err := p.writeStrings(data, in.Label(), opts); err != nil {
-			stdopts.Errorf(p.Runtime, "strings", "write error: %v", err)
-			return &coreutils.ExitError{Code: 1, Err: err}
+		switch {
+		case err == nil:
+		case errors.As(err, new(*output.WriteError)):
+			return err
+		case ctx.Err() != nil:
+			return ctx.Err()
+		default:
+			return p.fail(w, "%s: %v", name, patherr.Unwrap(err))
 		}
 	}
 	return nil
 }
 
-func (p *Prog) writeStrings(data []byte, label string, opts options) error {
-	var start int
-	var count int
-	flush := func(end int) error {
-		if count >= opts.minLength {
-			if opts.printFileNames {
-				if _, err := fmt.Fprintf(p.Stdout, "%s: ", label); err != nil {
-					return err
-				}
-			}
-			if opts.offset != 0 {
-				if _, err := fmt.Fprintf(p.Stdout, "%s ", formatOffset(uint64(start), opts.offset)); err != nil {
-					return err
-				}
-			}
-			if _, err := p.Stdout.Write(data[start:end]); err != nil {
-				return err
-			}
-			if _, err := io.WriteString(p.Stdout, "\n"); err != nil {
-				return err
-			}
+// fail reports an error after the output written so far.
+func (p *Prog) fail(w *output.Writer, format string, args ...any) error {
+	w.Errorf(format, args...)
+	return &coreutils.ExitError{Code: 1}
+}
+
+// scanner finds the printable runs of one input. It holds a run only until it
+// is long enough to print, and writes the rest of it as it comes.
+type scanner struct {
+	w       *output.Writer
+	opts    options
+	label   string
+	off     int64  // offset of the next byte to scan
+	start   int64  // offset of the current run
+	count   int    // runes in the current run
+	pending []byte // the current run, while shorter than the minimum
+	scratch []byte
+}
+
+// copy scans r to its end, returning the first read or write error.
+func (s *scanner) copy(r io.Reader) error {
+	buf := make([]byte, 64*1024)
+	var n int // bytes carried over: the start of a rune cut by the block
+	for {
+		m, err := r.Read(buf[n:])
+		n += m
+		eof := err != nil
+		done, werr := s.scan(buf[:n], eof)
+		if werr != nil {
+			return werr
 		}
-		count = 0
-		return nil
-	}
-	for i := 0; i < len(data); {
-		r, size := utf8.DecodeRune(data[i:])
-		if r != utf8.RuneError && unicode.IsPrint(r) {
-			if count == 0 {
-				start = i
+		n = copy(buf, buf[done:n])
+		if eof {
+			if werr := s.end(nil); werr != nil {
+				return werr
 			}
-			count++
-			i += size
-			continue
-		}
-		if err := flush(i); err != nil {
+			if err == io.EOF {
+				err = nil
+			}
 			return err
+		}
+	}
+}
+
+// scan scans the complete runes of data, all of it when final, and returns
+// how many bytes it took.
+func (s *scanner) scan(data []byte, final bool) (int, error) {
+	seg := 0 // start in data of the run part not yet written or pending
+	i := 0
+	for i < len(data) {
+		c, size := data[i], 1
+		var printable bool
+		if c < utf8.RuneSelf {
+			printable = c >= ' ' && c < 0x7f
+		} else {
+			if !final && !utf8.FullRune(data[i:]) {
+				break
+			}
+			var r rune
+			r, size = utf8.DecodeRune(data[i:])
+			printable = r != utf8.RuneError && unicode.IsPrint(r)
+		}
+		switch {
+		case printable:
+			if s.count == 0 {
+				s.start, seg = s.off+int64(i), i
+			}
+			s.count++
+			if s.count == s.opts.minLength {
+				if err := s.header(); err != nil {
+					return 0, err
+				}
+				if _, err := s.w.Write(s.pending); err != nil {
+					return 0, err
+				}
+				s.pending = s.pending[:0]
+			}
+		case s.count > 0:
+			if err := s.end(data[seg:i]); err != nil {
+				return 0, err
+			}
 		}
 		i += size
 	}
-	return flush(len(data))
+	if s.count > 0 {
+		if err := s.spill(data[seg:i]); err != nil {
+			return 0, err
+		}
+	}
+	s.off += int64(i)
+	return i, nil
+}
+
+// spill takes b, the next part of the current run: it's written once the run
+// is long enough to print, and held until then.
+func (s *scanner) spill(b []byte) error {
+	if s.count < s.opts.minLength {
+		s.pending = append(s.pending, b...)
+		return nil
+	}
+	_, err := s.w.Write(b)
+	return err
+}
+
+// end ends the current run with tail, its last part.
+func (s *scanner) end(tail []byte) error {
+	if s.count >= s.opts.minLength {
+		if _, err := s.w.Write(tail); err != nil {
+			return err
+		}
+		if err := s.w.WriteByte('\n'); err != nil {
+			return err
+		}
+	}
+	s.count = 0
+	s.pending = s.pending[:0]
+	return nil
+}
+
+// header writes what comes before a run: the file name and the offset, as
+// the options ask.
+func (s *scanner) header() error {
+	if !s.opts.printFileNames && s.opts.offset == 0 {
+		return nil
+	}
+	b := s.scratch[:0]
+	if s.opts.printFileNames {
+		b = append(b, s.label...)
+		b = append(b, ": "...)
+	}
+	if s.opts.offset != 0 {
+		b = strconv.AppendUint(b, uint64(s.start), offsetBase(s.opts.offset))
+		b = append(b, ' ')
+	}
+	s.scratch = b
+	_, err := s.w.Write(b)
+	return err
 }
 
 type options struct {
@@ -177,14 +276,14 @@ func parseFlags(args []string) (options, []string, error) {
 	return opts, operands, nil
 }
 
-func formatOffset(offset uint64, format byte) string {
+func offsetBase(format byte) int {
 	switch format {
 	case 'd':
-		return strconv.FormatUint(offset, 10)
+		return 10
 	case 'o':
-		return strconv.FormatUint(offset, 8)
+		return 8
 	default:
-		return strconv.FormatUint(offset, 16)
+		return 16
 	}
 }
 

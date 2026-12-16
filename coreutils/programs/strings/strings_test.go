@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"charm.land/turtle/coreutils"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/fsx"
 )
 
@@ -188,3 +192,89 @@ func TestHelpVersion(t *testing.T) {
 		}
 	})
 }
+
+// The input comes in blocks which may cut a run or a rune anywhere.
+func TestScanBlocks(t *testing.T) {
+	long := bytes.Repeat([]byte("x"), 70*1024)
+	inputs := []struct {
+		name string
+		data []byte
+	}{
+		{name: "runs and controls", data: []byte("\x01abc\x00abcd\x02hello world\x03ab")},
+		{name: "multibyte runes", data: []byte("\x00héllo\x00日本語です\x00ab\xffcd\x00€€€€")},
+		{name: "invalid and replacement bytes", data: []byte("abcd\xef\xbf\xbdefgh\xe6\x97abcd\xf0")},
+		{name: "input ends in a run", data: []byte("\x00abcdefgh")},
+		{name: "input ends in a cut rune", data: []byte("abcdé\xc3")},
+		{name: "run longer than a block", data: append(append([]byte("\x00"), long...), "\x00tail"...)},
+	}
+	readers := []struct {
+		name string
+		wrap func(io.Reader) io.Reader
+	}{
+		{name: "one byte", wrap: iotest.OneByteReader},
+		{name: "half", wrap: iotest.HalfReader},
+		{name: "data and error", wrap: iotest.DataErrReader},
+	}
+	for _, in := range inputs {
+		for _, opts := range []options{{minLength: 4}, {minLength: 1, offset: 'x', printFileNames: true}, {minLength: 6, offset: 'd'}} {
+			want := scanAll(t, bytes.NewReader(in.data), opts)
+			for _, r := range readers {
+				t.Run(fmt.Sprintf("%s/%s/%v", in.name, r.name, opts), func(t *testing.T) {
+					if got := scanAll(t, r.wrap(bytes.NewReader(in.data)), opts); got != want {
+						t.Errorf("output = %q, want %q", got, want)
+					}
+				})
+			}
+		}
+	}
+}
+
+func scanAll(t *testing.T, r io.Reader, opts options) string {
+	t.Helper()
+	out := new(bytes.Buffer)
+	w := output.Stdout(&coreutils.Runtime{Stdout: out}, "strings")
+	if err := (&scanner{w: w, opts: opts, label: "f"}).copy(r); err != nil {
+		t.Fatalf("copy() = %v", err)
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+func TestScanReference(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		opts options
+		want string
+	}{
+		{name: "minimum counts runes", data: "\x00héé\x00ab", opts: options{minLength: 3}, want: "héé\n"},
+		{name: "a run spanning the minimum keeps its offset", data: "\x00\x00abcdef", opts: options{minLength: 4, offset: 'o'}, want: "2 abcdef\n"},
+		{name: "an encoded replacement character ends a run", data: "abcd\uFFFDefgh", opts: options{minLength: 4}, want: "abcd\nefgh\n"},
+		{name: "a cut rune at the end is not printable", data: "abcd\xc3", opts: options{minLength: 4}, want: "abcd\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := scanAll(t, iotest.OneByteReader(strings.NewReader(tt.data)), tt.opts); got != tt.want {
+				t.Errorf("output = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunWriteError(t *testing.T) {
+	stderr := new(bytes.Buffer)
+	rt := &coreutils.Runtime{Stdin: strings.NewReader("abcd\n"), Stdout: failWriter{}, Stderr: stderr}
+	err := New(rt).Run(t.Context())
+	if exitErr, ok := errors.AsType[*coreutils.ExitError](err); !ok || exitErr.Code != 1 {
+		t.Errorf("Run() error = %v, want exit status 1", err)
+	}
+	if got, want := stderr.String(), "strings: write error: boom\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("boom") }

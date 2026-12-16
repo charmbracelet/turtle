@@ -9,12 +9,10 @@
 package look
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"io"
-	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -23,6 +21,7 @@ import (
 
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 )
@@ -73,38 +72,198 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		operands = append(operands, p.dictName())
 	}
 
-	lines, err := p.readLines(ctx, operands[1])
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		stdopts.Errorf(p.Runtime, "look", "%s: %v", operands[1], patherr.Unwrap(err))
-		return &coreutils.ExitError{Code: 2, Err: err}
-	}
-
 	m := newMatcher(operands[0], opts)
-	i, found := m.search(lines)
-	if !found {
-		return &coreutils.ExitError{Code: 1}
-	}
-	if err := p.print(ctx, m, lines, i); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	w := output.Stdout(p.Runtime, "look")
+	found, err := p.look(ctx, w, m, operands[1])
+	switch {
+	case err == nil:
+		if !found {
+			err = &coreutils.ExitError{Code: 1}
 		}
-		stdopts.Errorf(p.Runtime, "look", "write error: %v", err)
-		return &coreutils.ExitError{Code: 2, Err: err}
+	case ctx.Err() != nil:
+		err = ctx.Err()
+	case !errors.As(err, new(*output.WriteError)):
+		w.Errorf("%s: %v", operands[1], patherr.Unwrap(err))
+		err = &coreutils.ExitError{Code: 2, Err: err}
 	}
-	return nil
+	return w.Finish(2, err)
 }
 
-// print writes the matching lines from i on, buffering them so that a long run
-// doesn't take one write per line.
-func (p *Prog) print(ctx context.Context, m *matcher, lines [][]byte, i int) error {
-	w := bufio.NewWriter(p.Stdout)
-	if err := m.printFrom(ctx, w, lines, i); err != nil {
-		return err
+// look prints the lines of the file which begin with the search string to w,
+// reporting whether there is one. A regular file is searched in place;
+// anything else is read whole first.
+func (p *Prog) look(ctx context.Context, w *output.Writer, m *matcher, name string) (bool, error) {
+	rc, err := input.Open(p.Runtime, ctx, input.Input{Name: name})
+	if err != nil {
+		return false, err
 	}
-	return w.Flush()
+	defer rc.Close()
+
+	if f, size, ok := input.Regular(rc); ok {
+		if ra, ok := f.(io.ReaderAt); ok {
+			return lookAt(ctx, w, m, ra, size)
+		}
+	}
+	data, err := io.ReadAll(rc)
+	if err != nil {
+		return false, err
+	}
+	return lookAt(ctx, w, m, bytes.NewReader(data), int64(len(data)))
+}
+
+// lookAt is look on a file read at offsets: a binary search finds the first
+// line which doesn't come before the search string, and the run of matching
+// lines is printed from there.
+func lookAt(ctx context.Context, w *output.Writer, m *matcher, f io.ReaderAt, size int64) (bool, error) {
+	lf := &lineFile{f: f, size: size}
+	// Find the lowest offset whose next line doesn't come before the string.
+	lo, hi := int64(0), size
+	for lo < hi {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		mid := lo + (hi-lo)/2
+		start, err := lf.next(mid)
+		if err != nil {
+			return false, err
+		}
+		before := false
+		if start < size {
+			line, err := lf.line(start)
+			if err != nil {
+				return false, err
+			}
+			before = m.order(line) < 0
+		}
+		if before {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	off, err := lf.next(lo)
+	if err != nil {
+		return false, err
+	}
+	found := false
+	for n := 0; off < size; n++ {
+		if n%1024 == 0 {
+			if err := ctx.Err(); err != nil {
+				return found, err
+			}
+		}
+		line, err := lf.line(off)
+		if err != nil {
+			return found, err
+		}
+		if m.order(line) != 0 {
+			break
+		}
+		found = true
+		if _, err := w.Write(line); err != nil {
+			return found, err
+		}
+		if err := w.WriteByte(newline); err != nil {
+			return found, err
+		}
+		off += int64(len(line)) + 1
+	}
+	return found, nil
+}
+
+// lineFile reads the lines of a file at offsets, through a window of the file
+// read in blocks.
+type lineFile struct {
+	f    io.ReaderAt
+	size int64
+	buf  []byte
+	win  []byte // the bytes of the file cached from off
+	off  int64
+	long []byte // a line longer than the window
+}
+
+const blockSize = 32 * 1024
+
+// next returns the offset of the first line starting at off or after it, or
+// the size of the file when there is none.
+func (lf *lineFile) next(off int64) (int64, error) {
+	if off == 0 {
+		return 0, nil
+	}
+	// A line starts at off when the byte before it ends the previous one.
+	for pos := off - 1; pos < lf.size; {
+		chunk, err := lf.at(pos)
+		if err != nil {
+			return 0, err
+		}
+		if i := bytes.IndexByte(chunk, newline); i >= 0 {
+			return pos + int64(i) + 1, nil
+		}
+		pos += int64(len(chunk))
+	}
+	return lf.size, nil
+}
+
+// line returns the line starting at off, before the end of the file, without
+// its terminator. It's valid until the next call.
+func (lf *lineFile) line(off int64) ([]byte, error) {
+	chunk, err := lf.at(off)
+	if err != nil {
+		return nil, err
+	}
+	before, _, found := bytes.Cut(chunk, []byte{newline})
+	if !found && off != lf.off && off+int64(len(chunk)) < lf.size {
+		// The line goes past the window: move the window to its start.
+		lf.win = nil
+		if chunk, err = lf.at(off); err != nil {
+			return nil, err
+		}
+		before, _, found = bytes.Cut(chunk, []byte{newline})
+	}
+	if found {
+		return before, nil
+	}
+	pos := off + int64(len(chunk))
+	if pos == lf.size {
+		return chunk, nil
+	}
+	line := append(lf.long[:0], chunk...)
+	for pos < lf.size {
+		chunk, err := lf.at(pos)
+		if err != nil {
+			return nil, err
+		}
+		before, _, found := bytes.Cut(chunk, []byte{newline})
+		line = append(line, before...)
+		if found {
+			break
+		}
+		pos += int64(len(chunk))
+	}
+	lf.long = line
+	return line, nil
+}
+
+// at returns the bytes of the window from off, which is before the end of the
+// file, reading the block at off when the window doesn't hold it.
+func (lf *lineFile) at(off int64) ([]byte, error) {
+	if off >= lf.off && off < lf.off+int64(len(lf.win)) {
+		return lf.win[off-lf.off:], nil
+	}
+	if lf.buf == nil {
+		lf.buf = make([]byte, blockSize)
+	}
+	n := int(min(int64(len(lf.buf)), lf.size-off))
+	n, err := lf.f.ReadAt(lf.buf[:n], off)
+	if n == 0 {
+		if err == nil || err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		lf.win = nil
+		return nil, err
+	}
+	lf.win, lf.off = lf.buf[:n], off
+	return lf.win, nil
 }
 
 // usageError reports a wrong operand list and returns the error to exit with.
@@ -121,36 +280,6 @@ func (p *Prog) dictName() string {
 		return name
 	}
 	return dictPath
-}
-
-// readLines returns the lines of a file without their terminators. The whole
-// file is read, since the binary search needs every line.
-func (p *Prog) readLines(ctx context.Context, name string) ([][]byte, error) {
-	rc, err := input.Open(p.Runtime, ctx, input.Input{Name: name})
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close()
-
-	data, err := io.ReadAll(rc)
-	if err != nil {
-		return nil, err
-	}
-	return splitLines(data), nil
-}
-
-// splitLines splits the contents of a file into its lines, without their
-// terminators. A final newline ends the last line instead of opening an empty
-// one.
-func splitLines(data []byte) [][]byte {
-	if len(data) == 0 {
-		return nil
-	}
-	lines := bytes.Split(data, []byte{newline})
-	if data[len(data)-1] == newline {
-		lines = lines[:len(lines)-1]
-	}
-	return lines
 }
 
 // matcher compares the lines of a file against a search string.
@@ -185,30 +314,6 @@ func (m *matcher) order(line []byte) int {
 		return 0
 	}
 	return bytes.Compare(form, m.key)
-}
-
-// search returns the index of the first line beginning with the search string,
-// reporting whether the file has one.
-func (m *matcher) search(lines [][]byte) (int, bool) {
-	i := sort.Search(len(lines), func(j int) bool { return m.order(lines[j]) >= 0 })
-	return i, i < len(lines) && m.order(lines[i]) == 0
-}
-
-// printFrom writes the lines from i on which begin with the search string,
-// each with its terminator.
-func (m *matcher) printFrom(ctx context.Context, out *bufio.Writer, lines [][]byte, i int) error {
-	for ; i < len(lines) && m.order(lines[i]) == 0; i++ {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if _, err := out.Write(lines[i]); err != nil {
-			return err
-		}
-		if err := out.WriteByte(newline); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // form returns the bytes of s which take part in the comparison, decoded as

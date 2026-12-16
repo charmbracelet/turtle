@@ -323,9 +323,11 @@
   util-linux permutes them after it.
 * The file operand is always a path: `-` names a file rather than the
   standard input, and one file is taken, where both tools search several.
-* The file is read whole and searched in memory, where the C tools map
-  it, and a final line without its newline is printed with one, as the
-  BSD look does, where util-linux writes it unterminated.
+* A regular file is binary searched by reading it at offsets, where the C
+  tools map it; a file which can't be mapped, like a pipe, is read whole
+  and searched in memory rather than refused. A final line without its
+  newline is printed with one, as the BSD look does, where util-linux
+  writes it unterminated.
 
 ### ls
 

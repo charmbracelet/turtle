@@ -503,7 +503,10 @@ func TestRunFixturesAreSorted(t *testing.T) {
 				t.Fatalf("ReadFile(%q): %v", test.file, err)
 			}
 			m := &matcher{dictionary: test.opts.dictionary, foldCase: test.opts.foldCase}
-			lines := splitLines(data)
+			var lines [][]byte
+			for line := range bytes.Lines(data) {
+				lines = append(lines, bytes.TrimSuffix(line, []byte{newline}))
+			}
 			if !slices.IsSortedFunc(lines, func(a, b []byte) int {
 				return bytes.Compare(m.form(a), m.form(b))
 			}) {
@@ -790,4 +793,114 @@ func (f denyFS) Open(name string) (fs.File, error) {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
 	}
 	return f.MemoryFS.Open(name)
+}
+
+// The binary search gives the lines a linear scan of the file finds, whatever
+// the string and wherever it falls among the lines.
+func TestRunSearch(t *testing.T) {
+	long := strings.Repeat("k", 10000)
+	files := map[string]string{
+		"empty":    "",
+		"one":      "m\n",
+		"nonl":     "apple\nbanana\ncherry",
+		"blank":    "\n\napple\nbanana\n",
+		"same":     "aa\naa\naa\naa\n",
+		"crlf":     "apple\r\napricot\r\nbanana\r\n",
+		"long":     "a\n" + long + "1\n" + long + "2\nz\n",
+		"nonlLong": "a\nb\n" + long,
+		"newlines": "\n\n\n",
+		"words":    "apple\napricot\nbanana\ncherry\ndate\nzebra\n",
+	}
+	keys := []string{"", "a", "ap", "apple", "apples", "b", "banana\r", "cherry", "c", "z", "zz", "0", "~", "\r", "aa", "aaa", "m", "mm", long[:5000], long + "1", long + "3", "k"}
+	for name, data := range files {
+		mfs := fsx.MemoryFS{"f": {Data: []byte(data)}}
+		for _, key := range keys {
+			for _, opts := range [][]string{nil, {"-d"}, {"-f"}, {"-t", "p"}} {
+				args := append(slices.Clone(opts), key, "f")
+				got := runLook(t, mfs, args)
+				if want := scanLook(t, data, args); got != want {
+					t.Errorf("%s %q: got %+v, want %+v", name, args[:len(args)-1], got, want)
+				}
+			}
+		}
+	}
+}
+
+// Lines longer than the window the file is read through are found whole.
+func TestRunSearchLongLines(t *testing.T) {
+	huge := strings.Repeat("q", 3*blockSize+5)
+	files := map[string]string{
+		"huge":     "a\n" + strings.Repeat("k", 10000) + "\n" + huge + "1\n" + huge + "2\nz\n",
+		"nonlHuge": "a\nb\n" + huge,
+	}
+	keys := []string{"", "a", "k", "q", huge, huge + "2", huge + "3", "z"}
+	for name, data := range files {
+		mfs := fsx.MemoryFS{"f": {Data: []byte(data)}}
+		for _, key := range keys {
+			for _, opts := range [][]string{nil, {"-f"}} {
+				args := append(slices.Clone(opts), key, "f")
+				got := runLook(t, mfs, args)
+				if want := scanLook(t, data, args); got != want {
+					t.Errorf("%s %.10q: got %d bytes, exit %d, want %d bytes, exit %d", name, args[:len(args)-1], len(got.stdout), got.code, len(want.stdout), want.code)
+				}
+			}
+		}
+	}
+}
+
+// scanLook is look done by a linear scan of the lines of data.
+func scanLook(t *testing.T, data string, args []string) lookResult {
+	t.Helper()
+	opts, operands, err := parseFlags(args)
+	if err != nil {
+		t.Fatalf("parseFlags(%q) error = %v", args, err)
+	}
+	m := newMatcher(operands[0], opts)
+	var out strings.Builder
+	for line := range strings.Lines(data) {
+		line = strings.TrimSuffix(line, "\n")
+		if m.order([]byte(line)) == 0 {
+			out.WriteString(line + "\n")
+		}
+	}
+	if out.Len() == 0 {
+		return lookResult{code: 1}
+	}
+	return lookResult{stdout: out.String()}
+}
+
+type lookResult struct {
+	stdout, stderr string
+	code           int
+}
+
+func runLook(t *testing.T, fsys fsx.FS, args []string) lookResult {
+	t.Helper()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	err := New(&coreutils.Runtime{Stdout: stdout, Stderr: stderr, FS: fsys}).Run(t.Context(), args...)
+	return lookResult{stdout: stdout.String(), stderr: stderr.String(), code: testutil.ExitCode(t, err)}
+}
+
+// The search goes through every line of a run across the blocks of the file,
+// and stops reading once the context is done.
+func TestRunSearchBlocks(t *testing.T) {
+	var file, want strings.Builder
+	for i := range 20000 {
+		fmt.Fprintf(&file, "w%06d\n", i)
+		if i >= 10000 && i < 11000 {
+			fmt.Fprintf(&want, "w%06d\n", i)
+		}
+	}
+	fsys := fsx.MemoryFS{"f": {Data: []byte(file.String())}}
+	testutil.Run(t, New, []testutil.Case{
+		{Name: "a run across blocks", FS: fsys, Args: []string{"w010", "f"}, Want: want.String()},
+		{Name: "the first line", FS: fsys, Args: []string{"w000000", "f"}, Want: "w000000\n"},
+		{Name: "the last line", FS: fsys, Args: []string{"w019999", "f"}, Want: "w019999\n"},
+		{Name: "before the first line", FS: fsys, Args: []string{"a", "f"}, WantExit: 1},
+		{Name: "after the last line", FS: fsys, Args: []string{"x", "f"}, WantExit: 1},
+	})
+
+	t.Run("cancelled", func(t *testing.T) {
+		testutil.Cancelled(t, New, nil, fsys, "w0", "f")
+	})
 }
