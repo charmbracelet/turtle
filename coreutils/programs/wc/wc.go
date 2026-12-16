@@ -23,7 +23,7 @@
 package wc
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -139,12 +139,8 @@ func (p *Prog) count(ctx context.Context, in input.Input, opts options) (counts,
 	}
 	defer r.Close()
 
-	var s scanner
-	if opts.chars {
-		err = countChars(r, &s)
-	} else {
-		err = countBytes(r, &s)
-	}
+	s := scanner{opts: opts}
+	err = s.readFrom(r)
 	return s.c, err
 }
 
@@ -315,51 +311,164 @@ func (c *counts) add(other counts) {
 	}
 }
 
-// scanner holds the counts of an input and the state of the loops feeding
-// bytes or characters into it.
+// scanner holds the counts of an input and the state carried between the
+// chunks fed into it.
 type scanner struct {
+	opts    options
 	c       counts
 	inWord  bool
 	lineLen int
 }
 
-// byte updates the counts with one ASCII byte of input.
-func (s *scanner) byte(b byte) {
-	if b == '\n' {
-		s.c.lines++
-	}
-	if isSpace(b) {
-		s.inWord = false
-	} else if !s.inWord {
-		s.inWord = true
-		s.c.words++
-	}
-	switch b {
-	case '\n', '\r', '\f':
-		s.endLine()
-	case '\t':
-		s.lineLen += 8 - s.lineLen%8
-	case '\v':
-	default:
-		if isPrint(b) {
-			s.lineLen++
+// readFrom feeds the whole of r into the scanner. With -m, the bytes of a
+// character split across reads are kept for the next one, so it's counted
+// once.
+func (s *scanner) readFrom(r io.Reader) error {
+	buf := make([]byte, 128*1024)
+	carry := 0
+	for {
+		n, err := r.Read(buf[carry:])
+		n += carry
+		end := n
+		// At EOF or on error, the carry is fed as invalid bytes.
+		if s.opts.chars && err == nil {
+			end = completeRunes(buf[:n])
+		}
+		s.feed(buf[:end])
+		carry = copy(buf, buf[end:n])
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				s.endLine()
+				return nil
+			}
+			return err
 		}
 	}
 }
 
-// rune updates the counts with one character decoded as UTF-8. Only ASCII
-// contributes to the line length, as bytes beyond it count no columns in the
-// C locale.
-func (s *scanner) rune(ru rune) {
-	if ru >= utf8.RuneSelf {
-		if !s.inWord {
-			s.inWord = true
-			s.c.words++
-		}
-		return
+// feed updates the counts with a chunk of input. Only the counts selected
+// are computed.
+func (s *scanner) feed(p []byte) {
+	s.c.bytes += len(p)
+	if s.opts.chars {
+		s.c.chars += runeCount(p)
 	}
-	s.byte(byte(ru))
+	if s.opts.maxLine {
+		s.lineLengths(p)
+	}
+	if s.opts.lines {
+		s.c.lines += bytes.Count(p, []byte{'\n'})
+	}
+	if s.opts.words {
+		s.words(p)
+	}
 }
+
+// words counts the starts of words in p: a byte that isn't white space
+// following one that is.
+func (s *scanner) words(p []byte) {
+	var in, words uint8
+	if s.inWord {
+		in = 1
+	}
+	n := s.c.words
+	for len(p) > 0 {
+		chunk := p[:min(len(p), 255)]
+		p = p[len(chunk):]
+		words = 0
+		for _, b := range chunk {
+			w := wordByte[b]
+			words += w &^ in
+			in = w
+		}
+		n += int(words)
+	}
+	s.c.words = n
+	s.inWord = in == 1
+}
+
+// wordByte maps each byte to 1 when it can be part of a word, and to 0 when
+// it's white space.
+var wordByte = func() (t [256]uint8) {
+	for i := range t {
+		if !isSpace(byte(i)) {
+			t[i] = 1
+		}
+	}
+	return t
+}()
+
+// runeCount is utf8.RuneCount without its copy of p into a string, which
+// allocates once p holds anything beyond ASCII.
+func runeCount(p []byte) int {
+	n := 0
+	for i := 0; i < len(p); n++ {
+		if p[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
+		_, size := utf8.DecodeRune(p[i:])
+		i += size
+	}
+	return n
+}
+
+// completeRunes returns the length of the longest prefix of p that doesn't
+// end with an incomplete UTF-8 encoding.
+func completeRunes(p []byte) int {
+	for i := len(p) - 1; i >= 0 && i >= len(p)-utf8.UTFMax+1; i-- {
+		if utf8.RuneStart(p[i]) {
+			if !utf8.FullRune(p[i:]) {
+				return i
+			}
+			break
+		}
+	}
+	return len(p)
+}
+
+// lineLengths folds the lengths of the lines in p into the maximum.
+func (s *scanner) lineLengths(p []byte) {
+	n, longest := s.lineLen, s.c.maxLength
+	for _, b := range p {
+		switch columns[b] {
+		case colOne:
+			n++
+		case colNone:
+		case colTab:
+			n += 8 - n%8
+		case colEnd:
+			longest = max(longest, n)
+			n = 0
+		}
+	}
+	s.lineLen, s.c.maxLength = n, longest
+}
+
+// The classes of bytes by their effect on the line length.
+const (
+	colNone = iota
+	colOne
+	colTab
+	colEnd
+)
+
+// columns maps each byte to its class: ASCII printable bytes count one
+// column, a tab advances to the next multiple of 8, a newline, carriage
+// return or form feed ends the line, and any other byte counts no columns.
+var columns = func() (t [256]uint8) {
+	for i := range t {
+		switch b := byte(i); {
+		case b == '\n', b == '\r', b == '\f':
+			t[i] = colEnd
+		case b == '\t':
+			t[i] = colTab
+		case isPrint(b):
+			t[i] = colOne
+		}
+	}
+	return t
+}()
 
 // endLine folds the current line length into the maximum and resets it.
 func (s *scanner) endLine() {
@@ -367,52 +476,6 @@ func (s *scanner) endLine() {
 		s.c.maxLength = s.lineLen
 	}
 	s.lineLen = 0
-}
-
-// eof folds the trailing line, unterminated or not, into the maximum line
-// length.
-func (s *scanner) eof() {
-	s.endLine()
-}
-
-// countBytes counts lines, words, bytes and the longest line length while
-// reading r.
-func countBytes(r io.Reader, s *scanner) error {
-	buf := make([]byte, 32*1024)
-	for {
-		n, err := r.Read(buf)
-		for _, b := range buf[:n] {
-			s.byte(b)
-			s.c.bytes++
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				s.eof()
-				return nil
-			}
-			return err
-		}
-	}
-}
-
-// countChars counts lines, words, bytes, characters and the longest line
-// length while reading r, decoding it as UTF-8. Each byte that does not start
-// a valid encoding counts as one character.
-func countChars(r io.Reader, s *scanner) error {
-	br := bufio.NewReader(r)
-	for {
-		ru, size, err := br.ReadRune()
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				s.eof()
-				return nil
-			}
-			return err
-		}
-		s.rune(ru)
-		s.c.chars++
-		s.c.bytes += size
-	}
 }
 
 // isSpace reports whether c is an ASCII white space character, the set

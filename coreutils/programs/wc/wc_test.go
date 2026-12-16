@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/testutil"
@@ -290,6 +291,36 @@ func TestRunChars(t *testing.T) {
 			Stdin: strings.NewReader("héllo wörld\n"),
 			Args:  []string{"-m"},
 			Want:  "12\n",
+		},
+		{
+			Name:  "characters split across reads are counted once",
+			Stdin: iotest.OneByteReader(strings.NewReader("héllo 日本\xff\xe6\n")),
+			Args:  []string{"-mwl"},
+			Want:  "1 2 11\n",
+		},
+		{
+			Name:  "four byte characters split at every position",
+			Stdin: iotest.OneByteReader(strings.NewReader("😀a😀ab😀abc😀")),
+			Args:  []string{"-mc"},
+			Want:  "10 22\n",
+		},
+		{
+			Name:  "a truncated character at the end counts each byte",
+			Stdin: iotest.OneByteReader(strings.NewReader("a\xf0\x9f")),
+			Args:  []string{"-m"},
+			Want:  "3\n",
+		},
+		{
+			Name:  "an invalid second byte isn't carried",
+			Stdin: iotest.OneByteReader(strings.NewReader("\xf4\x90")),
+			Args:  []string{"-m"},
+			Want:  "2\n",
+		},
+		{
+			Name:  "data returned with EOF",
+			Stdin: iotest.DataErrReader(strings.NewReader("日本 x\n")),
+			Args:  []string{"-mwl"},
+			Want:  "1 2 5\n",
 		},
 	}
 
