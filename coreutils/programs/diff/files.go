@@ -146,20 +146,20 @@ func (p *Prog) writeChanges(pr pair, a, b []string, changes []diff.Change, opts 
 			return err
 		}
 		if opts.format == contextFormat {
-			err = diff.Context(p.Stdout, f1, f2, a, b, changes, opts.lines, lo)
+			err = diff.Context(p.out, f1, f2, a, b, changes, opts.lines, lo)
 		} else {
-			err = diff.Unified(p.Stdout, f1, f2, a, b, changes, opts.lines, lo)
+			err = diff.Unified(p.out, f1, f2, a, b, changes, opts.lines, lo)
 		}
 	case edFormat:
-		err = diff.Ed(p.Stdout, b, changes, lo)
+		err = diff.Ed(p.out, b, changes, lo)
 	case forwardEdFormat:
-		err = diff.ForwardEd(p.Stdout, b, changes, lo)
+		err = diff.ForwardEd(p.out, b, changes, lo)
 	case rcsFormat:
-		err = diff.RCS(p.Stdout, b, changes, lo)
+		err = diff.RCS(p.out, b, changes, lo)
 	case ifdefFormat:
-		err = diff.Ifdef(p.Stdout, opts.ifdef, a, b, changes, lo)
+		err = diff.Ifdef(p.out, opts.ifdef, a, b, changes, lo)
 	case sideFormat:
-		err = diff.Side(p.Stdout, a, b, changes, diff.SideOpts{
+		err = diff.Side(p.out, a, b, changes, diff.SideOpts{
 			Width:          opts.width,
 			TabSize:        opts.tabSize,
 			ExpandTabs:     opts.expandTabs,
@@ -167,12 +167,9 @@ func (p *Prog) writeChanges(pr pair, a, b []string, changes []diff.Change, opts 
 			SuppressCommon: opts.suppressCommon,
 		})
 	default:
-		err = diff.Normal(p.Stdout, a, b, changes, lo)
+		err = diff.Normal(p.out, a, b, changes, lo)
 	}
-	if err != nil {
-		return &writeError{err: err}
-	}
-	return nil
+	return err
 }
 
 // metaFile describes one side of a pair for the headers of the context and
@@ -358,12 +355,10 @@ func isBinary(data []byte) bool {
 	return bytes.IndexByte(data, 0) >= 0
 }
 
-// write writes s to the standard output, flagging write errors.
+// write writes s to the standard output.
 func (p *Prog) write(s string) error {
-	if _, err := io.WriteString(p.Stdout, s); err != nil {
-		return &writeError{err: err}
-	}
-	return nil
+	_, err := p.out.WriteString(s)
+	return err
 }
 
 // pathError marks an error as coming from reaching a file.
@@ -379,20 +374,5 @@ func (e *pathError) Error() string {
 
 // Unwrap implements the interface to make pathError unwrapable.
 func (e *pathError) Unwrap() error {
-	return e.err
-}
-
-// writeError marks an error as coming from writing to the output.
-type writeError struct {
-	err error
-}
-
-// Error implements the error interface.
-func (e *writeError) Error() string {
-	return e.err.Error()
-}
-
-// Unwrap implements the interface to make writeError unwrapable.
-func (e *writeError) Unwrap() error {
 	return e.err
 }

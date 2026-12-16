@@ -19,6 +19,7 @@ import (
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/getopt"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 )
@@ -26,6 +27,8 @@ import (
 // Prog is the diff core utility.
 type Prog struct {
 	*coreutils.Runtime
+
+	out *output.Writer // buffered standard output of the run
 }
 
 // New returns a new Prog.
@@ -50,6 +53,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	if opts.version {
 		return p.printVersion()
 	}
+	p.out = output.Stdout(p.Runtime, "diff")
 	if err := p.loadExcludes(ctx, &opts); err != nil {
 		return p.exit(false, err)
 	}
@@ -95,22 +99,19 @@ func (p *Prog) compareAll(ctx context.Context, opts options, operands []string, 
 		}
 		differ = differ || d
 	}
-	if differ {
-		return &coreutils.ExitError{Code: 1}
-	}
-	return nil
+	return p.exit(differ, nil)
 }
 
 // exit turns the outcome of a comparison into the exit status of diff,
 // reporting the errors it can name.
 func (p *Prog) exit(differ bool, err error) error {
+	// A failing flush stands for the write that would have failed first.
+	err = p.out.Finish(2, err)
 	if err != nil {
-		var writeErr *writeError
 		var pathErr *pathError
 		switch {
-		case errors.As(err, &writeErr):
-			stdopts.Errorf(p.Runtime, "diff", "write error: %v", writeErr.err)
-			return &coreutils.ExitError{Code: 2, Err: writeErr.err}
+		case errors.As(err, new(*coreutils.ExitError)):
+			return err
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			return err
 		case errors.Is(err, errNoFS):

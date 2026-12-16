@@ -22,6 +22,7 @@ import (
 	"charm.land/turtle/coreutils/internal/cnum"
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/sizeparse"
 	"charm.land/turtle/coreutils/internal/stdopts"
@@ -30,6 +31,9 @@ import (
 // Prog is the cmp core utility.
 type Prog struct {
 	*coreutils.Runtime
+
+	out  *output.Writer // buffered standard output of the run
+	line []byte         // the -l line being formatted
 }
 
 // New returns a new Prog.
@@ -76,14 +80,15 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		return nil
 	}
 
+	p.out = output.Stdout(p.Runtime, "cmp")
 	status, err := p.compare(ctx, readers[0], readers[1], names, opts)
+	// A failing flush stands for the write that would have failed first.
+	err = p.out.Finish(2, err)
 	if err != nil {
-		var writeErr *writeError
 		var readErr *input.ReadError
 		switch {
-		case errors.As(err, &writeErr):
-			stdopts.Errorf(p.Runtime, "cmp", "write error: %v", writeErr.err)
-			return &coreutils.ExitError{Code: 2, Err: writeErr.err}
+		case errors.As(err, new(*coreutils.ExitError)):
+			return err
 		case ctx.Err() != nil:
 			return ctx.Err()
 		case errors.As(err, &readErr):
@@ -234,45 +239,65 @@ func (p *Prog) compare(ctx context.Context, r1, r2 io.Reader, names [2]string, o
 func (p *Prog) writeFirstDiff(names [2]string, byteNumber, lineNumber int64, b1, b2 byte, opts options) error {
 	var err error
 	if opts.printBytes {
-		_, err = fmt.Fprintf(p.Stdout, "%s %s differ: byte %d, line %d is %3o %s %3o %s\n",
+		_, err = fmt.Fprintf(p.out, "%s %s differ: byte %d, line %d is %3o %s %3o %s\n",
 			names[0], names[1], byteNumber, lineNumber, b1, printable(b1), b2, printable(b2))
 	} else {
-		_, err = fmt.Fprintf(p.Stdout, "%s %s differ: byte %d, line %d\n",
+		_, err = fmt.Fprintf(p.out, "%s %s differ: byte %d, line %d\n",
 			names[0], names[1], byteNumber, lineNumber)
 	}
-	if err != nil {
-		return &writeError{err: err}
-	}
-	return nil
+	return err
 }
 
-// writeDiff writes the message of a differing byte for -l.
+// writeDiff writes the message of a differing byte for -l, formatted as
+// "%d %3o %-4s %3o %s\n" with -b, and "%d %o %o\n" otherwise.
 func (p *Prog) writeDiff(byteNumber int64, b1, b2 byte, opts options) error {
-	var err error
+	line := strconv.AppendInt(p.line[:0], byteNumber, 10)
+	line = append(line, ' ')
 	if opts.printBytes {
-		_, err = fmt.Fprintf(p.Stdout, "%d %3o %-4s %3o %s\n",
-			byteNumber, b1, printable(b1), b2, printable(b2))
+		line = appendOctal3(line, b1)
+		line = append(line, ' ')
+		q := printable(b1)
+		line = append(line, q...)
+		line = append(line, "    "[min(len(q), 4):]...)
+		line = append(line, ' ')
+		line = appendOctal3(line, b2)
+		line = append(line, ' ')
+		line = append(line, printable(b2)...)
 	} else {
-		_, err = fmt.Fprintf(p.Stdout, "%d %o %o\n", byteNumber, b1, b2)
+		line = strconv.AppendUint(line, uint64(b1), 8)
+		line = append(line, ' ')
+		line = strconv.AppendUint(line, uint64(b2), 8)
 	}
-	if err != nil {
-		return &writeError{err: err}
+	line = append(line, '\n')
+	p.line = line
+	_, err := p.out.Write(line)
+	return err
+}
+
+// appendOctal3 appends b in octal, padded with spaces to 3 columns.
+func appendOctal3(dst []byte, b byte) []byte {
+	switch {
+	case b < 0o10:
+		dst = append(dst, ' ', ' ')
+	case b < 0o100:
+		dst = append(dst, ' ')
 	}
-	return nil
+	return strconv.AppendUint(dst, uint64(b), 8)
 }
 
 // writeEOF writes the diagnostic of the file with the given name ending
-// before the other, after compared bytes were already matched.
+// before the other, after compared bytes were already matched. The standard
+// output gets flushed first, keeping the messages in order.
 func (p *Prog) writeEOF(name string, compared, lineNumber int64, atLineStart bool, opts options) {
 	switch {
 	case compared == 0:
-		stdopts.Errorf(p.Runtime, "cmp", "EOF on '%s' which is empty", name)
+		p.out.Errorf("EOF on '%s' which is empty", name)
 	case opts.list:
-		stdopts.Errorf(p.Runtime, "cmp", "EOF on '%s' after byte %d", name, compared)
+		p.out.Errorf("EOF on '%s' after byte %d", name, compared)
 	case atLineStart:
-		stdopts.Errorf(p.Runtime, "cmp", "EOF on '%s' after byte %d, line %d", name, compared, lineNumber-1)
+		p.out.Errorf("EOF on '%s' after byte %d, line %d", name, compared, lineNumber-1)
 	default:
-		stdopts.Errorf(p.Runtime, "cmp", "EOF on '%s' after byte %d, in line %d", name, compared, lineNumber)
+		p.out.Errorf("EOF on '%s' after byte %d, in line %d", name, compared, lineNumber)
 	}
 }
 
@@ -513,21 +538,6 @@ func firstDiff(b1, b2 []byte) int {
 // countNewlines returns the number of newlines in b.
 func countNewlines(b []byte) int64 {
 	return int64(bytes.Count(b, []byte{'\n'}))
-}
-
-// writeError marks an error as coming from writing to the output.
-type writeError struct {
-	err error
-}
-
-// Error implements the error interface.
-func (e *writeError) Error() string {
-	return e.err.Error()
-}
-
-// Unwrap implements the interface to make writeError unwrapable.
-func (e *writeError) Unwrap() error {
-	return e.err
 }
 
 var _ coreutils.Program = (*Prog)(nil)

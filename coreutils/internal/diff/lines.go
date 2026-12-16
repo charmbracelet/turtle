@@ -8,15 +8,17 @@ import (
 // SplitLines splits data into lines, keeping the trailing newline of each
 // one, except for a last line without it when data doesn't end in a newline.
 func SplitLines(data []byte) []string {
-	var lines []string
-	for len(data) > 0 {
-		i := bytes.IndexByte(data, '\n')
+	// One conversion, so the lines share it.
+	s := string(data)
+	lines := make([]string, 0, bytes.Count(data, []byte{'\n'})+1)
+	for len(s) > 0 {
+		i := strings.IndexByte(s, '\n')
 		if i < 0 {
-			lines = append(lines, string(data))
+			lines = append(lines, s)
 			break
 		}
-		lines = append(lines, string(data[:i+1]))
-		data = data[i+1:]
+		lines = append(lines, s[:i+1])
+		s = s[i+1:]
 	}
 	return lines
 }

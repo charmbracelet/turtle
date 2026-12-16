@@ -1,8 +1,10 @@
 package patch
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -376,12 +378,7 @@ func (p *Prog) writeFile(path string, out []string, exists bool) error {
 		return err
 	}
 	defer f.Close()
-	for _, line := range out {
-		if _, err := f.Write([]byte(line)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeLines(f, out)
 }
 
 // mkdirParents creates the missing directories above the path of a new
@@ -408,12 +405,7 @@ func (p *Prog) appendFile(path string, out []string) error {
 		return err
 	}
 	defer f.Close()
-	for _, line := range out {
-		if _, err := f.Write([]byte(line)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeLines(f, out)
 }
 
 // writeFileBytes writes the data to the path, replacing it.
@@ -425,6 +417,17 @@ func (p *Prog) writeFileBytes(path string, data []byte) error {
 	defer f.Close()
 	_, err = f.Write(data)
 	return err
+}
+
+// writeLines writes the lines to w through a buffer.
+func writeLines(w io.Writer, lines []string) error {
+	bw := bufio.NewWriterSize(w, 64*1024)
+	for _, line := range lines {
+		if _, err := bw.WriteString(line); err != nil {
+			return err
+		}
+	}
+	return bw.Flush()
 }
 
 func anyApplied(outcomes []diff.Outcome) bool {

@@ -66,7 +66,10 @@ func writeLine(w io.Writer, prefix, line string, o LineOpts) error {
 	if o.ExpandTabs {
 		text = expandTabs(line, o.tabSize())
 	}
-	if _, err := io.WriteString(w, prefix+text); err != nil {
+	if _, err := io.WriteString(w, prefix); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, text); err != nil {
 		return err
 	}
 	if !strings.HasSuffix(line, "\n") {
