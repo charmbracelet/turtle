@@ -870,6 +870,22 @@ func TestUnzipErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("an oversized link target is refused", func(t *testing.T) {
+		target := strings.Repeat("x", 64<<10+1)
+		data := zipData(t, entry{name: "s", data: target, mode: fs.ModeSymlink | 0o777, store: true})
+		res, fsys := run(t, fsx.MemoryFS{"a.zip": {Data: data, Mode: 0o644}}, nil, "a.zip")
+
+		if res.exit != 1 {
+			t.Errorf("exit = %d, want 1", res.exit)
+		}
+		if want := "unzip: s: symbolic link target too long\n"; res.stderr != want {
+			t.Errorf("stderr = %q, want %q", res.stderr, want)
+		}
+		if _, ok := fsys["s"]; ok {
+			t.Error("s: unexpected link")
+		}
+	})
+
 	t.Run("every leading slash is dropped", func(t *testing.T) {
 		data := zipData(t, entry{name: "//tmp/target", data: "boom\n"})
 		res, fsys := run(t, fsx.MemoryFS{"a.zip": {Data: data, Mode: 0o644}}, nil, "a.zip")

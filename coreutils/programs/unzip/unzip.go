@@ -751,6 +751,12 @@ func (r *runner) removeExisting(resolved string) error {
 	return r.rt.FS.Remove(resolved)
 }
 
+// maxLinkTarget bounds the target a symbolic link member may hold.
+const maxLinkTarget = 64 << 10
+
+// errLinkTarget reports a symbolic link member past maxLinkTarget.
+var errLinkTarget = errors.New("symbolic link target too long")
+
 // extractSymlink restores one symbolic link entry.
 func (r *runner) extractSymlink(ctx context.Context, target, resolved string, file *zip.File) error {
 	if r.rt.FS == nil {
@@ -762,7 +768,11 @@ func (r *runner) extractSymlink(ctx context.Context, target, resolved string, fi
 		return nil
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(ctxio.NewReader(ctx, rc))
+	// A link target is a short path: a larger member isn't read whole.
+	data, err := io.ReadAll(io.LimitReader(ctxio.NewReader(ctx, rc), maxLinkTarget+1))
+	if err == nil && len(data) > maxLinkTarget {
+		err = errLinkTarget
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
