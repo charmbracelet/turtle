@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 
 	"charm.land/turtle/coreutils"
@@ -70,26 +69,45 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	if opts.check != 0 {
 		return p.check(ctx, inputs[0], opts)
 	}
-
-	sets := make([][]sortLine, 0, len(inputs))
-	for _, in := range inputs {
-		lines, err := p.readLines(ctx, in, opts)
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			stdopts.Errorf(p.Runtime, "sort", "%s: %v", in.Label(), patherr.Unwrap(err))
-			return &coreutils.ExitError{Code: 2}
-		}
-		sets = append(sets, lines)
+	if canStream(opts, inputs) {
+		return p.mergeStream(ctx, inputs, opts)
 	}
 
-	var lines []sortLine
+	// Read all the inputs first, as the output may be one of them.
+	texts := make([]text, 0, len(inputs))
+	total := 0
+	for _, in := range inputs {
+		t, err := p.readText(ctx, in, opts)
+		if err != nil {
+			return p.readError(ctx, in, err)
+		}
+		texts = append(texts, t)
+		total += t.lines
+	}
+
 	if opts.merge {
-		lines = opts.mergeSets(sets)
-	} else {
-		lines = slices.Concat(sets...)
+		srcs := make([]*mergeSource, len(inputs))
+		for i, t := range texts {
+			srcs[i] = newMergeSource(inputs[i], t.reader(), opts)
+		}
+		return p.merge(ctx, srcs, opts)
+	}
+
+	lines := make([]sortLine, 0, total)
+	k := len(opts.keys)
+	keys := make([]keyRange, total*k)
+	for _, t := range texts {
+		t.each(opts.delimiter(), func(line []byte) {
+			i := len(lines)
+			lines = append(lines, opts.line(line, keys[i*k:(i+1)*k:(i+1)*k]))
+		})
+	}
+	if opts.stable || opts.unique {
 		slices.SortStableFunc(lines, opts.compareLines)
+	} else {
+		// The last-resort comparison only ties identical lines, so stability
+		// can't be observed.
+		slices.SortFunc(lines, opts.compareLines)
 	}
 	if opts.unique {
 		lines = opts.uniqueLines(lines)
@@ -102,8 +120,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 func (p *Prog) check(ctx context.Context, in input.Input, opts options) error {
 	r, err := input.Open(p.Runtime, ctx, in)
 	if err != nil {
-		stdopts.Errorf(p.Runtime, "sort", "%s: %v", in.Label(), patherr.Unwrap(err))
-		return &coreutils.ExitError{Code: 2}
+		return p.readError(ctx, in, err)
 	}
 	defer r.Close()
 
@@ -114,12 +131,13 @@ func (p *Prog) check(ctx context.Context, in input.Input, opts options) error {
 
 	delim := textutil.Delim(opts.zeroTerminated)
 	term := []byte{delim}
-	var prev sortLine
+	var prev, cur sortLine
+	keys := [2][]keyRange{make([]keyRange, len(opts.keys)), make([]keyRange, len(opts.keys))}
 	havePrev := false
 	number := 0
 	err = textutil.Each(ctx, r, delim, func(line []byte) error {
 		number++
-		cur := opts.newLine(bytes.TrimSuffix(line, term))
+		cur = opts.line(bytes.TrimSuffix(line, term), keys[number%2])
 		if havePrev {
 			disorder := opts.compareLines(prev, cur) > 0
 			if opts.unique && opts.equalKeys(prev, cur) {
@@ -140,67 +158,94 @@ func (p *Prog) check(ctx context.Context, in input.Input, opts options) error {
 		if _, ok := errors.AsType[*coreutils.ExitError](err); ok {
 			return err
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		stdopts.Errorf(p.Runtime, "sort", "%s: %v", in.Label(), patherr.Unwrap(err))
-		return &coreutils.ExitError{Code: 2}
+		return p.readError(ctx, in, err)
 	}
 	return nil
 }
 
-// readLines reads all the lines of an input, computing the key of each.
-func (p *Prog) readLines(ctx context.Context, in input.Input, opts options) ([]sortLine, error) {
+// readText reads a whole input.
+func (p *Prog) readText(ctx context.Context, in input.Input, opts options) (text, error) {
 	r, err := input.Open(p.Runtime, ctx, in)
 	if err != nil {
-		return nil, err
+		return text{}, err
 	}
 	defer r.Close()
 
-	var lines []sortLine
-	delim := textutil.Delim(opts.zeroTerminated)
-	term := []byte{delim}
-	err = textutil.Each(ctx, r, delim, func(line []byte) error {
-		lines = append(lines, opts.newLine(bytes.TrimSuffix(line, term)))
-		return nil
-	})
-	return lines, err
+	t, err := readText(r, opts.delimiter())
+	if err == nil {
+		err = ctx.Err()
+	}
+	return t, err
 }
 
-// writeLines writes the sorted lines to the output file, or to the standard
-// output when no -o option was given.
+// writeLines writes the sorted lines to the output.
 func (p *Prog) writeLines(ctx context.Context, lines []sortLine, opts options) error {
-	out := io.Writer(p.Stdout)
-	if opts.hasOutput {
-		f, err := output.Create(p.Runtime, ctx, opts.output)
-		if err != nil {
-			stdopts.Errorf(p.Runtime, "sort", "%s: %v", opts.output, patherr.Unwrap(err))
-			return &coreutils.ExitError{Code: 2}
-		}
-		defer f.Close()
-		out = f
+	out, err := p.openOutput(ctx, opts)
+	if err != nil {
+		return err
 	}
-	for _, line := range lines {
-		if err := ctx.Err(); err != nil {
+	return p.finish(ctx, out, writeLines(ctx, out, lines, opts.delimiter()))
+}
+
+func writeLines(ctx context.Context, out *output.Writer, lines []sortLine, delim byte) error {
+	for i, line := range lines {
+		if i%1024 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		if _, err := out.Write(line.data); err != nil {
 			return err
 		}
-		if err := writeLine(out, line.data, textutil.Delim(opts.zeroTerminated)); err != nil {
-			stdopts.Errorf(p.Runtime, "sort", "write error: %v", err)
-			return &coreutils.ExitError{Code: 2, Err: err}
+		if err := out.WriteByte(delim); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// writeLine writes an item and its terminator to the output.
-func writeLine(out io.Writer, data []byte, delim byte) error {
-	line := make([]byte, 0, len(data)+1)
-	line = append(line, data...)
-	line = append(line, delim)
-	if _, err := out.Write(line); err != nil {
-		return &writeError{err: err}
+// openOutput opens the output file, or the standard output when no -o
+// option was given.
+func (p *Prog) openOutput(ctx context.Context, opts options) (*output.Writer, error) {
+	if !opts.hasOutput {
+		return output.Stdout(p.Runtime, "sort"), nil
 	}
-	return nil
+	f, err := output.Create(p.Runtime, ctx, opts.output)
+	if err != nil {
+		stdopts.Errorf(p.Runtime, "sort", "%s: %v", opts.output, patherr.Unwrap(err))
+		return nil, &coreutils.ExitError{Code: 2}
+	}
+	return output.Open(p.Runtime, "sort", f), nil
+}
+
+// finish closes the output after writing it ended with err, reporting a
+// read error, which comes after what was written, or a failure to write
+// the output, unless ctx is done. Closing the output file fails as a write
+// does, as the close of the standard output GNU sort writes to does.
+func (p *Prog) finish(ctx context.Context, out *output.Writer, err error) error {
+	if readErr, ok := errors.AsType[*input.ReadError](err); ok && ctx.Err() == nil {
+		out.Errorf("%s: %v", readErr.Label, patherr.Unwrap(readErr.Err))
+		err = &coreutils.ExitError{Code: 2}
+	}
+	if cerr := out.Close(); err == nil && cerr != nil {
+		err = cerr
+		if !errors.As(err, new(*output.WriteError)) {
+			err = &output.WriteError{Err: patherr.Unwrap(cerr)}
+		}
+	}
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return out.Finish(2, err)
+}
+
+// readError reports a failure to read an input, unless ctx is done.
+func (p *Prog) readError(ctx context.Context, in input.Input, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	stdopts.Errorf(p.Runtime, "sort", "%s: %v", in.Label(), patherr.Unwrap(err))
+	return &coreutils.ExitError{Code: 2}
 }
 
 // options holds the parsed command line options.
@@ -397,21 +442,6 @@ func parseFlags(args []string) (options, []string, error) {
 		k.end.blank = k.end.blank || opts.leadingBlanks
 	}
 	return opts, operands, nil
-}
-
-// writeError marks an error as coming from writing to the output.
-type writeError struct {
-	err error
-}
-
-// Error implements the error interface.
-func (e *writeError) Error() string {
-	return e.err.Error()
-}
-
-// Unwrap implements the interface to make writeError unwrapable.
-func (e *writeError) Unwrap() error {
-	return e.err
 }
 
 var _ coreutils.Program = (*Prog)(nil)

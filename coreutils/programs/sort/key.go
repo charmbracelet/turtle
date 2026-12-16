@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"charm.land/turtle/coreutils/internal/textutil"
@@ -57,11 +56,19 @@ func (ord ordering) compare(a, b []byte) int {
 	case month:
 		c = compareMonth(a, b)
 	case random:
-		c = compareRandom(ord.transform(a), ord.transform(b))
+		if ord.transforms() {
+			c = compareRandomFolded(a, b, ord.table())
+		} else {
+			c = compareRandom(a, b)
+		}
 	case version:
 		c = compareVersion(a, b)
 	default:
-		c = bytes.Compare(ord.transform(a), ord.transform(b))
+		if ord.transforms() {
+			c = compareFolded(a, b, ord.table())
+		} else {
+			c = bytes.Compare(a, b)
+		}
 	}
 	if ord.reverse {
 		return -c
@@ -69,37 +76,9 @@ func (ord ordering) compare(a, b []byte) int {
 	return c
 }
 
-// transform returns the key reduced to its significant characters, decoding
-// it as UTF-8. Each byte that doesn't start a valid encoding is kept as is,
-// unless -d or -i apply.
-func (ord ordering) transform(key []byte) []byte {
-	if !ord.dictionary && !ord.ignoreNonPrint && !ord.foldCase {
-		return key
-	}
-	out := make([]byte, 0, len(key))
-	for i := 0; i < len(key); {
-		r, size := utf8.DecodeRune(key[i:])
-		i += size
-		if r == utf8.RuneError && size == 1 {
-			// An invalid byte: not printable nor alphanumeric.
-			if ord.dictionary || ord.ignoreNonPrint {
-				continue
-			}
-			out = append(out, key[i-1])
-			continue
-		}
-		if ord.dictionary && r != ' ' && r != '\t' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			continue
-		}
-		if ord.ignoreNonPrint && !unicode.IsPrint(r) {
-			continue
-		}
-		if ord.foldCase {
-			r = unicode.ToUpper(r)
-		}
-		out = utf8.AppendRune(out, r)
-	}
-	return out
+// transforms reports whether -d, -f or -i alter the keys.
+func (ord ordering) transforms() bool {
+	return ord.dictionary || ord.ignoreNonPrint || ord.foldCase
 }
 
 // union returns the combination of two orderings. The kind of the second
@@ -161,16 +140,13 @@ func (opts options) equalKeys(a, b sortLine) bool {
 	return true
 }
 
-// newLine returns a line with the byte ranges of its keys computed.
-func (opts options) newLine(data []byte) sortLine {
-	line := sortLine{data: data}
-	if len(opts.keys) > 0 {
-		line.keys = make([]keyRange, len(opts.keys))
-		for i := range opts.keys {
-			line.keys[i] = opts.keys[i].extract(data, opts.sep)
-		}
+// line returns a line with the byte ranges of its keys computed into keys,
+// which must have room for them.
+func (opts options) line(data []byte, keys []keyRange) sortLine {
+	for i := range opts.keys {
+		keys[i] = opts.keys[i].extract(data, opts.sep)
 	}
-	return line
+	return sortLine{data: data, keys: keys}
 }
 
 // uniqueLines drops all but the first of each set of adjacent lines with
@@ -184,29 +160,6 @@ func (opts options) uniqueLines(lines []sortLine) []sortLine {
 		kept = append(kept, line)
 	}
 	return kept
-}
-
-// mergeSets merges the presorted line sets into one ordered set.
-func (opts options) mergeSets(sets [][]sortLine) []sortLine {
-	var merged []sortLine
-	idx := make([]int, len(sets))
-	for {
-		best := -1
-		for i, set := range sets {
-			if idx[i] == len(set) {
-				continue
-			}
-			if best < 0 || opts.compareLines(set[idx[i]], sets[best][idx[best]]) < 0 {
-				best = i
-			}
-		}
-		if best < 0 {
-			break
-		}
-		merged = append(merged, sets[best][idx[best]])
-		idx[best]++
-	}
-	return merged
 }
 
 // keydef is a restricted sort key definition.
@@ -409,11 +362,12 @@ func scanInt(s string, i int) (int, int) {
 }
 
 // number is a parsed numeric string: optional blanks, an optional '-', and
-// digits with an optional radix.
+// digits with an optional radix. Its digits are slices of the parsed key.
 type number struct {
 	negative bool
-	whole    string // digits before the radix, without leading zeros
-	frac     string // digits after the radix, without trailing zeros
+	whole    []byte // digits before the radix, without leading zeros
+	frac     []byte // digits after the radix, without trailing zeros
+	end      int    // the offset past the numeric string
 }
 
 // parseNumber parses the initial numeric string of b.
@@ -427,26 +381,34 @@ func parseNumber(b []byte) number {
 		n.negative = true
 		i++
 	}
-	start := i
-	for i < len(b) && b[i] >= '0' && b[i] <= '9' {
+	for i < len(b) && b[i] == '0' {
 		i++
 	}
-	n.whole = strings.TrimLeft(string(b[start:i]), "0")
+	start := i
+	for i < len(b) && isDigit(b[i]) {
+		i++
+	}
+	n.whole = b[start:i]
 	if i < len(b) && b[i] == '.' {
 		i++
 		start = i
-		for i < len(b) && b[i] >= '0' && b[i] <= '9' {
+		last := i
+		for i < len(b) && isDigit(b[i]) {
+			if b[i] != '0' {
+				last = i + 1
+			}
 			i++
 		}
-		n.frac = strings.TrimRight(string(b[start:i]), "0")
+		n.frac = b[start:last]
 	}
+	n.end = i
 	return n
 }
 
 // sign returns -1, 0 or 1 as the number is negative, zero or positive. A zero
 // value has no sign, no matter how it was written.
 func (n number) sign() int {
-	if n.whole == "" && n.frac == "" {
+	if len(n.whole) == 0 && len(n.frac) == 0 {
 		return 0
 	}
 	if n.negative {
@@ -460,16 +422,20 @@ func compareMagnitude(a, b number) int {
 	if c := cmp.Compare(len(a.whole), len(b.whole)); c != 0 {
 		return c
 	}
-	if c := strings.Compare(a.whole, b.whole); c != 0 {
+	if c := bytes.Compare(a.whole, b.whole); c != 0 {
 		return c
 	}
-	return strings.Compare(a.frac, b.frac)
+	return bytes.Compare(a.frac, b.frac)
 }
 
 // compareNumeric compares the initial numeric strings of a and b by
 // arithmetic value.
 func compareNumeric(a, b []byte) int {
-	na, nb := parseNumber(a), parseNumber(b)
+	return compareNumbers(parseNumber(a), parseNumber(b))
+}
+
+// compareNumbers compares two parsed numbers by arithmetic value.
+func compareNumbers(na, nb number) int {
 	sa, sb := na.sign(), nb.sign()
 	if sa != sb {
 		return cmp.Compare(sa, sb)
@@ -488,46 +454,22 @@ func compareNumeric(a, b []byte) int {
 // their optional SI suffixes, first by the order of magnitude of the unit
 // and then by numeric value.
 func compareHumanNumeric(a, b []byte) int {
-	if c := cmp.Compare(findUnitOrder(a), findUnitOrder(b)); c != 0 {
+	na, nb := parseNumber(a), parseNumber(b)
+	if c := cmp.Compare(unitOrder(a, na), unitOrder(b, nb)); c != 0 {
 		return c
 	}
-	return compareNumeric(a, b)
+	return compareNumbers(na, nb)
 }
 
-// findUnitOrder returns the order of magnitude of the unit following the
+// unitOrder returns the order of magnitude of the unit following n, the
 // initial number of b: negative numbers get negative orders, and zero or
 // invalid numbers get zero.
-func findUnitOrder(b []byte) int {
-	i := 0
-	for i < len(b) && textutil.IsBlank(b[i]) {
-		i++
-	}
-	minus := false
-	if i < len(b) && b[i] == '-' {
-		minus = true
-		i++
-	}
-	var maxDigit byte
-	for i < len(b) && isDigit(b[i]) {
-		if b[i] > maxDigit {
-			maxDigit = b[i]
-		}
-		i++
-	}
-	if i < len(b) && b[i] == '.' {
-		i++
-		for i < len(b) && isDigit(b[i]) {
-			if b[i] > maxDigit {
-				maxDigit = b[i]
-			}
-			i++
-		}
-	}
+func unitOrder(b []byte, n number) int {
 	order := 0
-	if maxDigit > '0' && i < len(b) {
-		order = humanUnitOrder(b[i])
+	if n.sign() != 0 && n.end < len(b) {
+		order = humanUnitOrder(b[n.end])
 	}
-	if minus {
+	if n.negative {
 		return -order
 	}
 	return order
@@ -572,7 +514,8 @@ var monthNames = [12]string{"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AU
 
 // monthValue returns the 1-based month of the initial month name of b, and
 // 0 when the name is unknown. A recognized abbreviation may be followed by
-// any amount of characters, like in JANUARY.
+// any amount of characters, like in JANUARY. Only ASCII letters fold: no
+// other three bytes can uppercase to a month name.
 func monthValue(b []byte) int {
 	i := 0
 	for i < len(b) && textutil.IsBlank(b[i]) {
@@ -581,9 +524,16 @@ func monthValue(b []byte) int {
 	if len(b)-i < 3 {
 		return 0
 	}
-	prefix := strings.ToUpper(string(b[i : i+3]))
+	var prefix [3]byte
+	for j := range prefix {
+		c := b[i+j]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		prefix[j] = c
+	}
 	for m, name := range monthNames {
-		if prefix == name {
+		if string(prefix[:]) == name {
 			return m + 1
 		}
 	}
@@ -603,6 +553,15 @@ func compareRandom(a, b []byte) int {
 	return bytes.Compare(a, b)
 }
 
+// compareRandomFolded is like compareRandom, for keys transformed as table
+// demands.
+func compareRandomFolded(a, b []byte, table *foldTable) int {
+	if c := cmp.Compare(hashFolded(a, table), hashFolded(b, table)); c != 0 {
+		return c
+	}
+	return compareFolded(a, b, table)
+}
+
 // hashKey returns the FNV-1a hash of b, seeded by folding randomSeed into
 // the offset basis.
 func hashKey(b []byte) uint64 {
@@ -612,6 +571,20 @@ func hashKey(b []byte) uint64 {
 		h *= 1099511628211
 	}
 	return h
+}
+
+// hashFolded is like hashKey, for the key transformed as table demands.
+func hashFolded(b []byte, table *foldTable) uint64 {
+	h := uint64(14695981039346656037) ^ randomSeed
+	it := foldIter{key: b, table: table}
+	for {
+		c, ok := it.next()
+		if !ok {
+			return h
+		}
+		h ^= uint64(c)
+		h *= 1099511628211
+	}
 }
 
 // compareVersion compares a and b by the version sort ordering rules: from

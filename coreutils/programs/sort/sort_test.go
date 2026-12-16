@@ -3,6 +3,7 @@ package sort
 import (
 	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"strings"
 	"testing"
@@ -816,6 +817,15 @@ func TestRunMerge(t *testing.T) {
 			Args:  []string{"-m", "-", "sorted2.txt"},
 			Want:  "a\nb\nc\nd\n",
 		},
+		{
+			Name:     "a read error while merging comes after the merged lines",
+			Stdin:    io.MultiReader(strings.NewReader("a\nc\n"), testutil.ErrorReader{Err: errors.New("read failed")}),
+			FS:       testFS(),
+			Args:     []string{"-m", "-", "sorted2.txt"},
+			Want:     "a\nb\nc\n",
+			WantErr:  "sort: -: read failed\n",
+			WantExit: 2,
+		},
 	}
 
 	testutil.Run(t, New, tests)
@@ -837,6 +847,12 @@ func TestRunOutput(t *testing.T) {
 			WantFiles: map[string]string{"bad.txt": "a\nb\n"},
 		},
 		{
+			Name:      "a merge output file can be one of the inputs",
+			FS:        testFS(),
+			Args:      []string{"-m", "-o", "sorted1.txt", "sorted1.txt", "sorted2.txt"},
+			WantFiles: map[string]string{"sorted1.txt": "a\nb\nc\nd\n"},
+		},
+		{
 			Name:      "the output file is truncated",
 			FS:        testFS(),
 			Args:      []string{"-o", "out.txt", "sorted1.txt"},
@@ -848,6 +864,22 @@ func TestRunOutput(t *testing.T) {
 			FS:       testFS(),
 			Args:     []string{"-o", "no/such/out.txt"},
 			WantErr:  "sort: no/such/out.txt: file does not exist\n",
+			WantExit: 2,
+		},
+		{
+			Name:     "a failed write to the output file",
+			Stdin:    strings.NewReader("b\na\n"),
+			FS:       testutil.FailWriteFS{FS: testFS(), Err: errors.New("write failed")},
+			Args:     []string{"-o", "out.txt"},
+			WantErr:  "sort: write error: write failed\n",
+			WantExit: 2,
+		},
+		{
+			Name:     "a failed close of the output file",
+			Stdin:    strings.NewReader("b\na\n"),
+			FS:       closeFailFS{testFS()},
+			Args:     []string{"-o", "out.txt"},
+			WantErr:  "sort: write error: close failed\n",
 			WantExit: 2,
 		},
 		{
@@ -1125,6 +1157,27 @@ func TestRunErrors(t *testing.T) {
 	}
 
 	testutil.Run(t, New, tests)
+}
+
+// closeFailFS fails the close of every file it opens for writing.
+type closeFailFS struct {
+	fsx.MemoryFS
+}
+
+func (m closeFailFS) OpenFile(name string, flag int, perm fs.FileMode) (fsx.File, error) {
+	f, err := m.MemoryFS.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return closeFailFile{f}, nil
+}
+
+type closeFailFile struct {
+	fsx.File
+}
+
+func (closeFailFile) Close() error {
+	return errors.New("close failed")
 }
 
 func TestRunWriteError(t *testing.T) {
