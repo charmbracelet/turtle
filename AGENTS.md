@@ -241,6 +241,8 @@ packages already exist:
   parsing shared by the utilities taking counts, widths, positions and field
   numbers as operands.
 * `output`: creating or appending the output operands the utilities write.
+  `Stdout` and `Open` buffer the standard output and output files, with the
+  shared write error handling.
 * `patherr`: unwraps `*fs.PathError` so diagnostics don't repeat the file
   name.
 * `printfmt`: the pieces of printf-style format strings shared by printf and

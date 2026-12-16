@@ -1,5 +1,7 @@
 // Package output handles the output operands shared by the core utilities:
 // creating or appending the files they write, or using the standard output.
+// Stdout and Open buffer the standard output and output files as stdio
+// does, with their write errors.
 package output
 
 import (
