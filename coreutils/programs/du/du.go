@@ -22,7 +22,6 @@ package du
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
 	"math"
 	"path/filepath"
@@ -30,6 +29,7 @@ import (
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/fileinfo"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/walk"
@@ -72,7 +72,13 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	for i := range operands {
 		operands[i] = filepath.ToSlash(operands[i])
 	}
-	r := &runner{p: p, opts: opts, track: len(operands) > 1 || opts.follow == 'L'}
+	r := &runner{p: p, opts: opts, out: output.Stdout(p.Runtime, "du"), track: len(operands) > 1 || opts.follow == 'L'}
+	return r.out.Finish(1, r.run(ctx, operands))
+}
+
+// run measures every operand, leaving the output to flush to the caller.
+func (r *runner) run(ctx context.Context, operands []string) error {
+	opts := r.opts
 	for _, name := range operands {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -82,7 +88,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		}
 	}
 	if opts.total {
-		fmt.Fprintf(p.Stdout, "%s\ttotal\n", opts.spec.Format(r.grand))
+		r.out.WriteString(opts.spec.Format(r.grand) + "\ttotal\n")
 	}
 	if r.failed {
 		return &coreutils.ExitError{Code: 1}
@@ -114,6 +120,7 @@ func (p *Prog) checkConflicts(opts options) bool {
 type runner struct {
 	p    *Prog
 	opts options
+	out  *output.Writer
 
 	// track marks every file as seen, so one that occurs again is counted
 	// once. Files are tracked when they can recur: with -L, or under
@@ -129,7 +136,7 @@ type runner struct {
 // every file the options ask for.
 func (r *runner) operand(ctx context.Context, name string) error {
 	if name == "" {
-		stdopts.Errorf(r.p.Runtime, "du", "cannot access '': %v", fs.ErrNotExist)
+		r.out.Errorf("cannot access '': %v", fs.ErrNotExist)
 		r.failed = true
 		return nil
 	}
@@ -145,9 +152,9 @@ func (r *runner) operand(ctx context.Context, name string) error {
 				return ctx.Err()
 			}
 			if msg, isDirErr := walk.DirError(name, err); isDirErr {
-				stdopts.Errorf(r.p.Runtime, "du", "%s", msg)
+				r.out.Errorf("%s", msg)
 			} else {
-				stdopts.Errorf(r.p.Runtime, "du", "cannot access '%s': %v", name, patherr.Unwrap(err))
+				r.out.Errorf("cannot access '%s': %v", name, patherr.Unwrap(err))
 			}
 			r.failed = true
 			return nil
@@ -267,7 +274,7 @@ func (r *runner) measure(fi fs.FileInfo) int64 {
 // print writes the line of one file, as the format the specification
 // gives: the size, a tab, and the name.
 func (r *runner) print(size int64, name string) {
-	fmt.Fprintf(r.p.Stdout, "%s\t%s\n", r.opts.spec.Format(size), name)
+	r.out.WriteString(r.opts.spec.Format(size) + "\t" + name + "\n")
 }
 
 // depthLimit returns the number of levels below an operand that still get

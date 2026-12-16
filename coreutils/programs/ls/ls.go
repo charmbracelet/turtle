@@ -37,6 +37,7 @@ import (
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/numparse"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/sizefmt"
 	"charm.land/turtle/coreutils/internal/stdopts"
@@ -77,6 +78,12 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	if err != nil {
 		return stdopts.UsageError(p.Runtime, "ls", err)
 	}
+	return l.out.Finish(2, l.run(ctx, operands))
+}
+
+// run lists the operands, leaving the output to flush to the caller.
+func (l *lister) run(ctx context.Context, operands []string) error {
+	p, opts := l.prog, l.opts
 	// The listing of an implicit dot operand is written without a header,
 	// unless the listing is recursive.
 	header := len(operands) > 1 || opts.recursive
@@ -90,13 +97,13 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 			return err
 		}
 		if arg == "" {
-			stdopts.Errorf(p.Runtime, "ls", "invalid zero-length file name")
+			l.out.Errorf("invalid zero-length file name")
 			l.failed = true
 			continue
 		}
 		e, err := l.entryFor(p.FsPath(arg), arg, true)
 		if err != nil {
-			stdopts.Errorf(p.Runtime, "ls", "cannot access '%s': %v", arg, patherr.Unwrap(err))
+			l.out.Errorf("cannot access '%s': %v", arg, patherr.Unwrap(err))
 			l.failed = true
 			continue
 		}
@@ -133,6 +140,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 type lister struct {
 	prog *Prog
 	opts options
+	out  *output.Writer
 
 	width       int       // the width the column formats write within
 	now         time.Time // the time the long format measures a file against
@@ -158,6 +166,7 @@ func (p *Prog) newLister(opts options) (*lister, error) {
 	l := &lister{
 		prog:  p,
 		opts:  opts,
+		out:   output.Stdout(p.Runtime, "ls"),
 		width: p.displayWidth(opts),
 		now:   p.Now(),
 		eol:   "\n",
@@ -323,7 +332,7 @@ func (l *lister) entryFor(path, name string, isOperand bool) (entry, error) {
 		// A link that can't be resolved is written as itself. Only the
 		// options that ask for it make it a failure.
 		if l.opts.follow != followDefault {
-			stdopts.Errorf(l.prog.Runtime, "ls", "cannot access '%s': %v", name, patherr.Unwrap(err))
+			l.out.Errorf("cannot access '%s': %v", name, patherr.Unwrap(err))
 			l.failed = true
 		}
 		return e, nil
@@ -358,7 +367,7 @@ func (l *lister) follows(isOperand bool) bool {
 func (l *lister) listDir(ctx context.Context, e entry, header bool) error {
 	if id, ok := walk.DirID(e.fi); ok {
 		if l.visits[id] {
-			stdopts.Errorf(l.prog.Runtime, "ls", "%s: directory causes a cycle", e.name)
+			l.out.Errorf("%s: directory causes a cycle", e.name)
 			l.failed = true
 			return nil
 		}
@@ -373,7 +382,7 @@ func (l *lister) listDir(ctx context.Context, e entry, header bool) error {
 	}
 	entries, err := l.readEntries(e.path, e.name)
 	if err != nil {
-		stdopts.Errorf(l.prog.Runtime, "ls", "cannot open directory '%s': %v", e.name, patherr.Unwrap(err))
+		l.out.Errorf("cannot open directory '%s': %v", e.name, patherr.Unwrap(err))
 		l.failed = true
 		return nil
 	}
@@ -419,7 +428,7 @@ func (l *lister) readEntries(dir, display string) ([]entry, error) {
 		}
 		e, err := l.entryFor(path.Join(dir, name), name, false)
 		if err != nil {
-			stdopts.Errorf(l.prog.Runtime, "ls", "cannot access '%s': %v", walk.Join(display, name), patherr.Unwrap(err))
+			l.out.Errorf("cannot access '%s': %v", walk.Join(display, name), patherr.Unwrap(err))
 			l.failed = true
 			continue
 		}
@@ -710,10 +719,10 @@ func widthOrder(a, b entry) int {
 // colon so it isn't taken for the header of another listing.
 func (l *lister) writeHeader(name string) {
 	if l.printed {
-		fmt.Fprint(l.prog.Stdout, "\n")
+		l.out.WriteString("\n")
 	}
 	quoted, _ := quoteName(name, l.opts.quoting, l.hideControl, ":")
-	fmt.Fprintf(l.prog.Stdout, "%s:\n", quoted)
+	l.out.WriteString(quoted + ":\n")
 	l.printed = true
 }
 

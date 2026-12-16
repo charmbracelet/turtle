@@ -2,7 +2,6 @@ package ls
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
 	"math"
 	"strconv"
@@ -22,7 +21,7 @@ func (l *lister) list(ctx context.Context, entries []entry, dir bool) error {
 		return err
 	}
 	if dir && (l.opts.long || l.opts.blocks) {
-		fmt.Fprintf(l.prog.Stdout, "total %s%s", l.blocksTotal(entries), l.eol)
+		l.out.WriteString("total " + l.blocksTotal(entries) + l.eol)
 		l.printed = true
 	}
 	if len(entries) == 0 {
@@ -64,7 +63,7 @@ func (l *lister) list(ctx context.Context, entries []entry, dir bool) error {
 
 	if l.opts.long {
 		for _, ln := range lines {
-			fmt.Fprintf(l.prog.Stdout, "%s%s", ln.longString(fields, l.opts), l.eol)
+			l.out.WriteString(ln.longString(fields, l.opts) + l.eol)
 		}
 	} else {
 		names := make([]string, len(lines))
@@ -80,7 +79,7 @@ func (l *lister) list(ctx context.Context, entries []entry, dir bool) error {
 			l.writeSeparated(names, ',')
 		default:
 			for _, name := range names {
-				fmt.Fprintf(l.prog.Stdout, "%s%s", name, l.eol)
+				l.out.WriteString(name + l.eol)
 			}
 		}
 	}
@@ -270,7 +269,7 @@ func (l *lister) writeColumns(names []string, byColumns bool) {
 			filesno, column, pos := row, 0, 0
 			for {
 				name := names[filesno]
-				fmt.Fprint(l.prog.Stdout, name)
+				l.out.WriteString(name)
 				width := textWidth(name)
 				if len(names)-rows <= filesno {
 					break
@@ -280,7 +279,7 @@ func (l *lister) writeColumns(names []string, byColumns bool) {
 				column++
 				pos = l.indent(pos+width, pos+columnWidth)
 			}
-			fmt.Fprint(l.prog.Stdout, l.eol)
+			l.out.WriteString(l.eol)
 		}
 		return
 	}
@@ -288,16 +287,16 @@ func (l *lister) writeColumns(names []string, byColumns bool) {
 	for filesno, name := range names {
 		if filesno > 0 {
 			if filesno%len(cols) == 0 {
-				fmt.Fprint(l.prog.Stdout, l.eol)
+				l.out.WriteString(l.eol)
 				pos = 0
 			} else {
 				prev := (filesno - 1) % len(cols)
 				pos = l.indent(pos+textWidth(names[filesno-1]), pos+cols[prev])
 			}
 		}
-		fmt.Fprint(l.prog.Stdout, name)
+		l.out.WriteString(name)
 	}
-	fmt.Fprint(l.prog.Stdout, l.eol)
+	l.out.WriteString(l.eol)
 }
 
 // boolInt gives a boolean as the zero or one an arithmetic needs.
@@ -374,12 +373,12 @@ func (l *lister) writeSeparated(names []string, sep byte) {
 			} else {
 				pos += 2
 			}
-			fmt.Fprintf(l.prog.Stdout, "%c%c", sep, separator)
+			l.out.Write([]byte{sep, separator})
 		}
-		fmt.Fprint(l.prog.Stdout, name)
+		l.out.WriteString(name)
 		pos += width
 	}
-	fmt.Fprint(l.prog.Stdout, l.eol)
+	l.out.WriteString(l.eol)
 }
 
 // indent writes the padding from one column to another: a tab whenever
@@ -396,7 +395,7 @@ func (l *lister) indent(from, to int) int {
 			from++
 		}
 	}
-	fmt.Fprint(l.prog.Stdout, b.String())
+	l.out.WriteString(b.String())
 	return to
 }
 

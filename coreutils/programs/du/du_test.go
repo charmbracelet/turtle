@@ -1,9 +1,12 @@
 package du
 
 import (
+	"bytes"
+	"errors"
 	"io/fs"
 	"testing"
 
+	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/testutil"
 	"charm.land/turtle/fsx"
 )
@@ -583,3 +586,37 @@ func TestRunContext(t *testing.T) {
 func TestHelpVersion(t *testing.T) {
 	testutil.HelpVersion(t, New, "du", usage)
 }
+
+// TestRunOutputOrder checks that a diagnostic comes after the lines written
+// before it, though the output is buffered.
+func TestRunOutputOrder(t *testing.T) {
+	out := new(bytes.Buffer)
+	rt := &coreutils.Runtime{Stdout: out, Stderr: out, FS: fsx.MemoryFS{"a": {}, "b": {}}}
+	err := New(rt).Run(t.Context(), "a", "missing", "b")
+	if exitErr, ok := errors.AsType[*coreutils.ExitError](err); !ok || exitErr.Code != 1 {
+		t.Errorf("Run() error = %v, want exit status 1", err)
+	}
+	want := "0\ta\ndu: cannot access 'missing': file does not exist\n0\tb\n"
+	if got := out.String(); got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
+// TestRunWriteError checks that a failure to write the output is reported
+// once and makes du exit with status 1.
+func TestRunWriteError(t *testing.T) {
+	stderr := new(bytes.Buffer)
+	rt := &coreutils.Runtime{Stdout: failingWriter{}, Stderr: stderr, FS: tree}
+	err := New(rt).Run(t.Context(), "-a", "tree")
+	if exitErr, ok := errors.AsType[*coreutils.ExitError](err); !ok || exitErr.Code != 1 {
+		t.Errorf("Run() error = %v, want exit status 1", err)
+	}
+	if got, want := stderr.String(), "du: write error: broken\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+}
+
+// failingWriter fails every write.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken") }

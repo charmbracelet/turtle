@@ -2,6 +2,7 @@ package ls
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -1707,6 +1708,54 @@ func TestRunUnreadable(t *testing.T) {
 		},
 	})
 }
+
+// TestRunOutputOrder checks that a diagnostic comes after the lines written
+// before it, though the output is buffered.
+func TestRunOutputOrder(t *testing.T) {
+	out := new(bytes.Buffer)
+	rt := &coreutils.Runtime{
+		Stdout:  out,
+		Stderr:  out,
+		FS:      unreadableFS{FS: fsx.MemoryFS{"a/x": {}, "b/y": {}, "c/z": {}}, denied: "b"},
+		Environ: func() []string { return nil },
+	}
+	err := New(rt).Run(t.Context(), "-1", "a", "b", "c")
+	if code := testutil.ExitCode(t, err); code != 1 {
+		t.Errorf("exit status = %d, want 1", code)
+	}
+	want := "a:\nx\n\nb:\nls: cannot open directory 'b': permission denied\n\nc:\nz\n"
+	if got := out.String(); got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
+// TestRunWriteError checks that a failure to write the output is reported
+// once and makes ls exit with status 2.
+func TestRunWriteError(t *testing.T) {
+	for _, args := range [][]string{{"-1", "dir"}, {"-l", "dir"}, {"-R", "dir"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			stderr := new(bytes.Buffer)
+			rt := &coreutils.Runtime{
+				Stdout:  failingWriter{},
+				Stderr:  stderr,
+				FS:      fsx.MemoryFS{"dir/a": {}, "dir/sub/b": {}},
+				Environ: func() []string { return nil },
+			}
+			err := New(rt).Run(t.Context(), args...)
+			if code := testutil.ExitCode(t, err); code != 2 {
+				t.Errorf("exit status = %d, want 2", code)
+			}
+			if got, want := stderr.String(), "ls: write error: broken\n"; got != want {
+				t.Errorf("stderr = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// failingWriter fails every write.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken") }
 
 // unreadableFS is a file system that denies reading one of its directories.
 type unreadableFS struct {
