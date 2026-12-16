@@ -9,8 +9,8 @@ package fold
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"unicode/utf8"
 
@@ -18,7 +18,7 @@ import (
 
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
-	"charm.land/turtle/coreutils/internal/patherr"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/textutil"
 )
@@ -57,53 +57,25 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		inputs = append(inputs, input.Input{Stdin: true})
 	}
 
-	ok := true
-	for _, in := range inputs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !in.Stdin && in.Name == "" {
-			stdopts.Errorf(p.Runtime, "fold", "invalid zero-length file name")
-			ok = false
-			continue
-		}
-		if err := p.fold(ctx, in, opts); err != nil {
-			var writeErr *writeError
-			switch {
-			case errors.As(err, &writeErr):
-				stdopts.Errorf(p.Runtime, "fold", "write error: %v", writeErr.err)
-				return &coreutils.ExitError{Code: 1, Err: writeErr.err}
-			case ctx.Err() != nil:
-				return ctx.Err()
-			default:
-				stdopts.Errorf(p.Runtime, "fold", "%s: %v", in.Label(), patherr.Unwrap(err))
-				ok = false
-			}
-		}
-	}
-	if !ok {
-		return &coreutils.ExitError{Code: 1}
-	}
-	return nil
+	w := output.Stdout(p.Runtime, "fold")
+	return w.Finish(1, input.Each(ctx, p.Runtime, w, inputs, func(r io.ReadCloser, _ input.Input) error {
+		return p.fold(ctx, w, r, opts)
+	}))
 }
 
 // fold folds the lines of a single input.
-func (p *Prog) fold(ctx context.Context, in input.Input, opts options) error {
-	r, err := input.Open(p.Runtime, ctx, in)
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-
+func (p *Prog) fold(ctx context.Context, w *output.Writer, r io.Reader, opts options) error {
 	nl := []byte{'\n'}
-	return textutil.Each(ctx, r, '\n', func(rec []byte) error {
-		return p.foldLine(bytes.TrimSuffix(rec, nl), opts, bytes.HasSuffix(rec, nl))
+	var seg []byte
+	return textutil.Each(ctx, r, '\n', func(rec []byte) (err error) {
+		seg, err = p.foldLine(w, seg[:0], bytes.TrimSuffix(rec, nl), opts, bytes.HasSuffix(rec, nl))
+		return err
 	})
 }
 
 // foldLine writes a line broken into segments of at most the given width.
-func (p *Prog) foldLine(line []byte, opts options, terminated bool) error {
-	var seg []byte
+// seg is the buffer the segments are built in, returned for the next line.
+func (p *Prog) foldLine(w *output.Writer, seg, line []byte, opts options, terminated bool) ([]byte, error) {
 	col := 0
 	for i := 0; i < len(line); {
 		r, size := utf8.DecodeRune(line[i:])
@@ -118,8 +90,8 @@ func (p *Prog) foldLine(line []byte, opts options, terminated bool) error {
 			if opts.spaces {
 				if end, ok := lastBlank(seg); ok {
 					// Break after the last blank of the segment.
-					if err := p.writeSegment(seg[:end], true); err != nil {
-						return err
+					if err := writeSegment(w, seg[:end], true); err != nil {
+						return seg, err
 					}
 					seg = append(seg[:0], seg[end:]...)
 					col = segmentColumns(seg, opts.bytes)
@@ -131,8 +103,8 @@ func (p *Prog) foldLine(line []byte, opts options, terminated bool) error {
 				col = next
 				break
 			}
-			if err := p.writeSegment(seg, true); err != nil {
-				return err
+			if err := writeSegment(w, seg, true); err != nil {
+				return seg, err
 			}
 			seg = seg[:0]
 			col = 0
@@ -140,7 +112,7 @@ func (p *Prog) foldLine(line []byte, opts options, terminated bool) error {
 		seg = append(seg, line[i:i+size]...)
 		i += size
 	}
-	return p.writeSegment(seg, terminated)
+	return seg, writeSegment(w, seg, terminated)
 }
 
 // adjustColumn returns the column the cursor lands on after the character,
@@ -187,18 +159,13 @@ func lastBlank(seg []byte) (int, bool) {
 	return end, end != 0
 }
 
-// writeSegment writes a segment to the standard output, followed by a newline
-// when it ends a line.
-func (p *Prog) writeSegment(seg []byte, newline bool) error {
-	out := make([]byte, len(seg), len(seg)+1)
-	copy(out, seg)
-	if newline {
-		out = append(out, '\n')
+// writeSegment writes a segment to w, followed by a newline when it ends a
+// line.
+func writeSegment(w *output.Writer, seg []byte, newline bool) error {
+	if _, err := w.Write(seg); err != nil || !newline {
+		return err
 	}
-	if _, err := p.Stdout.Write(out); err != nil {
-		return &writeError{err: err}
-	}
-	return nil
+	return w.WriteByte('\n')
 }
 
 // options holds the parsed command line options.
@@ -265,21 +232,6 @@ func parseWidth(s string) (int, error) {
 		return 0, fmt.Errorf("invalid width: '%s'", s)
 	}
 	return n, nil
-}
-
-// writeError marks an error as coming from writing to the standard output.
-type writeError struct {
-	err error
-}
-
-// Error implements the error interface.
-func (e *writeError) Error() string {
-	return e.err.Error()
-}
-
-// Unwrap implements the interface to make writeError unwrapable.
-func (e *writeError) Unwrap() error {
-	return e.err
 }
 
 var _ coreutils.Program = (*Prog)(nil)

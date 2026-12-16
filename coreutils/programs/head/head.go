@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"charm.land/turtle/coreutils"
 
@@ -19,7 +20,7 @@ import (
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
 	"charm.land/turtle/coreutils/internal/numparse"
-	"charm.land/turtle/coreutils/internal/patherr"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/sizeparse"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/textutil"
@@ -57,81 +58,60 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		inputs = append(inputs, input.Input{Stdin: true})
 	}
 
-	headers := opts.header.Enabled(len(inputs) > 1)
-	hdr := filehdr.New(p.Stdout)
+	w := output.Stdout(p.Runtime, "head")
+	return w.Finish(1, p.run(ctx, w, opts, inputs))
+}
 
-	ok := true
-	for _, in := range inputs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !in.Stdin && in.Name == "" {
-			stdopts.Errorf(p.Runtime, "head", "invalid zero-length file name")
-			ok = false
-			continue
-		}
-		r, err := input.Open(p.Runtime, ctx, in)
-		if err != nil {
-			stdopts.Errorf(p.Runtime, "head", "%s: %v", in.Label(), patherr.Unwrap(err))
-			ok = false
-			continue
-		}
+// run copies each input to w, returning write errors unreported.
+func (p *Prog) run(ctx context.Context, w *output.Writer, opts options, inputs []input.Input) error {
+	headers := opts.header.Enabled(len(inputs) > 1)
+	hdr := filehdr.New(w)
+
+	return input.Each(ctx, p.Runtime, w, inputs, func(r io.ReadCloser, in input.Input) error {
 		if headers {
 			hdr.Write(in.Label())
 		}
-		err = p.copy(r, opts)
-		r.Close()
-		if err == nil {
-			continue
-		}
-		var writeErr *writeError
-		switch {
-		case errors.As(err, &writeErr):
-			stdopts.Errorf(p.Runtime, "head", "write error: %v", writeErr.err)
-			return &coreutils.ExitError{Code: 1, Err: writeErr.err}
-		case ctx.Err() != nil:
-			return ctx.Err()
-		default:
-			stdopts.Errorf(p.Runtime, "head", "%s: %v", in.Label(), patherr.Unwrap(err))
-			ok = false
-		}
-	}
-	if !ok {
-		return &coreutils.ExitError{Code: 1}
-	}
-	return nil
+		return p.copy(w, r, opts, !in.Stdin)
+	})
 }
 
 // copy copies the part of the input selected by the options: the first count
 // lines or bytes, or all but the last count of them with a negative count.
-func (p *Prog) copy(r io.Reader, opts options) error {
+// named tells whether r is a file opened by head, not the standard input.
+func (p *Prog) copy(w *output.Writer, r io.ReadCloser, opts options, named bool) error {
 	if opts.elide {
 		if opts.lines {
-			return p.elideLines(r, opts.count, textutil.Delim(opts.zero))
+			return p.elideLines(w, r, opts.count, textutil.Delim(opts.zero))
 		}
-		return p.elideBytes(r, opts.count)
+		if named && opts.count > 0 {
+			if _, size, ok := input.Regular(r); ok {
+				return p.headBytes(w, r, size-opts.count)
+			}
+		}
+		return p.elideBytes(w, r, opts.count)
 	}
 	if opts.lines {
-		return p.headLines(r, opts.count, textutil.Delim(opts.zero))
+		return p.headLines(w, r, opts.count, textutil.Delim(opts.zero))
 	}
-	return p.headBytes(r, opts.count)
+	return p.headBytes(w, r, opts.count)
 }
 
 // headLines copies the first count items separated by delim. A final item
 // without a trailing delimiter counts as an item and is copied as is.
-func (p *Prog) headLines(r io.Reader, count int64, delim byte) error {
+func (p *Prog) headLines(w *output.Writer, r io.Reader, count int64, delim byte) error {
 	br := bufio.NewReader(r)
-	for range count {
-		line, err := br.ReadBytes(delim)
-		if len(line) > 0 {
-			if _, werr := p.Stdout.Write(line); werr != nil {
-				return &writeError{err: werr}
-			}
+	for n := int64(0); n < count; {
+		line, err := br.ReadSlice(delim)
+		if _, werr := w.Write(line); werr != nil {
+			return werr
 		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
+		switch {
+		case err == nil:
+			n++
+		case errors.Is(err, bufio.ErrBufferFull):
+		case errors.Is(err, io.EOF):
+			return nil
+		default:
 			return err
 		}
 	}
@@ -139,31 +119,41 @@ func (p *Prog) headLines(r io.Reader, count int64, delim byte) error {
 }
 
 // headBytes copies the first count bytes.
-func (p *Prog) headBytes(r io.Reader, count int64) error {
-	_, err := io.CopyN(p.Stdout, r, count)
+func (p *Prog) headBytes(w *output.Writer, r io.Reader, count int64) error {
+	if count <= 0 {
+		return nil
+	}
+	_, err := io.CopyN(w, r, count)
 	if errors.Is(err, io.EOF) {
 		return nil
 	}
 	return err
 }
 
-// elideLines writes all but the last count items separated by delim. A final
-// item without a trailing delimiter counts as an item.
-func (p *Prog) elideLines(r io.Reader, count int64, delim byte) error {
+// elideLines writes all but the last count items separated by delim, keeping
+// the most recent ones on a ring. A final item without a trailing delimiter
+// counts as an item.
+func (p *Prog) elideLines(w *output.Writer, r io.Reader, count int64, delim byte) error {
 	if count <= 0 {
-		return p.copyAll(r)
+		return p.copyAll(w, r)
 	}
-	br := bufio.NewReader(r)
-	var last [][]byte
+	br := bufio.NewReaderSize(r, 64*1024)
+	var ring [][]byte
+	var spare []byte
+	next := 0 // oldest item once the ring is full
 	for {
-		line, err := br.ReadBytes(delim)
+		line, err := readItem(br, delim, spare[:0])
 		if len(line) > 0 {
-			last = append(last, line)
-			if int64(len(last)) > count {
-				if _, werr := p.Stdout.Write(last[0]); werr != nil {
-					return &writeError{err: werr}
+			if int64(len(ring)) < count {
+				ring = append(ring, line)
+				spare = nil
+			} else {
+				if _, werr := w.Write(ring[next]); werr != nil {
+					return werr
 				}
-				last = append(last[:0], last[1:]...)
+				// The oldest item is written, so its storage is reused.
+				ring[next], spare = line, ring[next]
+				next = (next + 1) % len(ring)
 			}
 		}
 		if err != nil {
@@ -175,24 +165,44 @@ func (p *Prog) elideLines(r io.Reader, count int64, delim byte) error {
 	}
 }
 
+// readItem appends the next item separated by delim to dst.
+func readItem(br *bufio.Reader, delim byte, dst []byte) ([]byte, error) {
+	for {
+		s, err := br.ReadSlice(delim)
+		dst = append(dst, s...)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return dst, err
+		}
+	}
+}
+
 // elideBytes writes all but the last count bytes, keeping a window of the
 // most recent ones and only writing what falls out of it.
-func (p *Prog) elideBytes(r io.Reader, count int64) error {
+func (p *Prog) elideBytes(w *output.Writer, r io.Reader, count int64) error {
 	if count <= 0 {
-		return p.copyAll(r)
+		return p.copyAll(w, r)
 	}
 	const chunk = 32 * 1024
-	buf := make([]byte, 0, min(count, chunk))
-	tmp := make([]byte, chunk)
+	var buf []byte
+	start := 0 // buf[start:] is the window, buf[:start] is already written
 	for {
-		n, err := r.Read(tmp)
-		buf = append(buf, tmp[:n]...)
-		if int64(len(buf)) > count {
-			cut := int64(len(buf)) - count
-			if _, werr := p.Stdout.Write(buf[:cut]); werr != nil {
-				return &writeError{err: werr}
+		if cap(buf)-len(buf) < chunk {
+			// Compact only when it moves no more than what was written.
+			if start > 0 && start >= len(buf)-start {
+				buf = buf[:copy(buf, buf[start:])]
+				start = 0
 			}
-			buf = append(buf[:0], buf[cut:]...)
+			if cap(buf)-len(buf) < chunk {
+				buf = slices.Grow(buf, chunk)
+			}
+		}
+		n, err := r.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if extra := int64(len(buf)-start) - count; extra > 0 {
+			if _, werr := w.Write(buf[start : start+int(extra)]); werr != nil {
+				return werr
+			}
+			start += int(extra)
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -204,12 +214,9 @@ func (p *Prog) elideBytes(r io.Reader, count int64) error {
 }
 
 // copyAll copies the whole input to the standard output.
-func (p *Prog) copyAll(r io.Reader) error {
-	_, err := io.Copy(p.Stdout, r)
-	if err != nil {
-		return err
-	}
-	return nil
+func (p *Prog) copyAll(w *output.Writer, r io.Reader) error {
+	_, err := io.Copy(w, r)
+	return err
 }
 
 // options holds how much of each input is copied and whether the headers
@@ -230,21 +237,6 @@ func (o options) delim() byte {
 		return 0
 	}
 	return '\n'
-}
-
-// writeError marks an error as coming from writing to the standard output.
-type writeError struct {
-	err error
-}
-
-// Error implements the error interface.
-func (e *writeError) Error() string {
-	return e.err.Error()
-}
-
-// Unwrap implements the interface to make writeError unwrapable.
-func (e *writeError) Unwrap() error {
-	return e.err
 }
 
 var (

@@ -18,6 +18,7 @@ import (
 
 	"charm.land/turtle/coreutils/internal/ctxio"
 	"charm.land/turtle/coreutils/internal/getopt"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/textutil"
@@ -56,10 +57,18 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		operands = []string{"-"}
 	}
 
+	w := output.Stdout(p.Runtime, "paste")
 	if opts.serial {
-		return p.serial(ctx, opts, operands)
+		err = p.serial(ctx, w, opts, operands)
+	} else {
+		err = p.parallel(ctx, w, opts, operands)
 	}
+	return w.Finish(1, err)
+}
 
+// parallel merges the corresponding lines of the inputs, one output line per
+// group, returning write errors unreported.
+func (p *Prog) parallel(ctx context.Context, w *output.Writer, opts options, operands []string) error {
 	inputs := make([]*input, 0, len(operands))
 	ok := true
 	for _, operand := range operands {
@@ -79,33 +88,40 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		}
 	}()
 
+	term := textutil.Delim(opts.zero)
+	var row []byte
+	appendRow := func(chunk []byte, _ bool) error {
+		row = append(row, chunk...)
+		return nil
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var line strings.Builder
+		row = row[:0]
 		data := false
 		for i, in := range inputs {
 			if i > 0 {
-				line.WriteString(opts.delims[(i-1)%len(opts.delims)])
+				row = append(row, opts.delims[(i-1)%len(opts.delims)]...)
 			}
-			part, err := in.readLine(textutil.Delim(opts.zero))
+			mark := len(row)
+			found, err := in.readLine(term, appendRow)
 			switch {
 			case err != nil && ctx.Err() != nil:
 				return ctx.Err()
 			case err != nil:
-				stdopts.Errorf(p.Runtime, "paste", "%s: %v", in.label(), patherr.Unwrap(err))
+				row = row[:mark]
+				w.Errorf("%s: %v", in.label(), patherr.Unwrap(err))
 				ok = false
-			case part != nil:
+			case found:
 				data = true
-				line.WriteString(*part)
 			}
 		}
 		if !data {
 			break
 		}
-		line.WriteByte(textutil.Delim(opts.zero))
-		if err := p.write(line.String()); err != nil {
+		row = append(row, term)
+		if _, err := w.Write(row); err != nil {
 			return err
 		}
 	}
@@ -116,43 +132,59 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 }
 
 // serial concatenates all the lines of each input into one output line per
-// input, in the order the operands are given.
-func (p *Prog) serial(ctx context.Context, opts options, operands []string) error {
+// input, in the order the operands are given, returning write errors
+// unreported. The lines are streamed, not held in memory.
+func (p *Prog) serial(ctx context.Context, w *output.Writer, opts options, operands []string) error {
 	ok := true
+	var items, delim int
+	writeChunk := func(chunk []byte, first bool) error {
+		if first && items > 0 {
+			if _, err := w.WriteString(opts.delims[delim]); err != nil {
+				return err
+			}
+			delim = (delim + 1) % len(opts.delims)
+		}
+		if _, err := w.Write(chunk); err != nil {
+			return err
+		}
+		return nil
+	}
 	for _, operand := range operands {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		in := p.openInput(ctx, operand)
 		if in.err != nil {
+			if err := w.Flush(); err != nil {
+				return err
+			}
 			p.openErrorf(in)
 			ok = false
 			continue
 		}
-		var line strings.Builder
-		delim := 0
-		for i := 0; ; i++ {
-			part, err := in.readLine(textutil.Delim(opts.zero))
+		items, delim = 0, 0
+		for {
+			found, err := in.readLine(textutil.Delim(opts.zero), writeChunk)
 			if err != nil {
+				if errors.As(err, new(*output.WriteError)) {
+					in.close()
+					return err
+				}
 				if ctx.Err() != nil {
+					in.close()
 					return ctx.Err()
 				}
-				stdopts.Errorf(p.Runtime, "paste", "%s: %v", in.label(), patherr.Unwrap(err))
+				w.Errorf("%s: %v", in.label(), patherr.Unwrap(err))
 				ok = false
 				break
 			}
-			if part == nil {
+			if !found {
 				break
 			}
-			if i > 0 {
-				line.WriteString(opts.delims[delim])
-				delim = (delim + 1) % len(opts.delims)
-			}
-			line.WriteString(*part)
+			items++
 		}
 		in.close()
-		line.WriteByte(textutil.Delim(opts.zero))
-		if err := p.write(line.String()); err != nil {
+		if err := w.WriteByte(textutil.Delim(opts.zero)); err != nil {
 			return err
 		}
 	}
@@ -189,15 +221,6 @@ func (p *Prog) openInput(ctx context.Context, operand string) *input {
 		r:       bufio.NewReader(ctxio.NewReader(ctx, f)),
 		c:       f,
 	}
-}
-
-// write writes an output line to the standard output.
-func (p *Prog) write(line string) error {
-	if _, err := io.WriteString(p.Stdout, line); err != nil {
-		stdopts.Errorf(p.Runtime, "paste", "write error: %v", err)
-		return &coreutils.ExitError{Code: 1, Err: err}
-	}
-	return nil
 }
 
 // openErrorf reports the error of an input which couldn't be opened.
@@ -344,26 +367,34 @@ func (in *input) label() string {
 	return in.operand
 }
 
-// readLine returns the next item without its trailing line delimiter, or nil
-// when the input is exhausted. An exhausted input keeps returning nil.
-func (in *input) readLine(sep byte) (*string, error) {
+// readLine calls fn with the chunks of the next item, without its trailing
+// line delimiter, first telling whether a chunk is the first of the item. It
+// reports whether there was an item; an exhausted input keeps reporting none.
+// The errors of fn are returned as is.
+func (in *input) readLine(sep byte, fn func(chunk []byte, first bool) error) (bool, error) {
 	if in.eof {
-		return nil, nil
+		return false, nil
 	}
-	line, err := in.r.ReadString(sep)
-	if err == nil {
-		line = strings.TrimSuffix(line, string(sep))
-		return &line, nil
-	}
-	if errors.Is(err, io.EOF) {
-		in.eof = true
-		if line != "" {
-			return &line, nil
+	for first := true; ; first = false {
+		s, err := in.r.ReadSlice(sep)
+		switch {
+		case err == nil:
+			return true, fn(s[:len(s)-1], first)
+		case errors.Is(err, bufio.ErrBufferFull):
+			if err := fn(s, first); err != nil {
+				return true, err
+			}
+		case errors.Is(err, io.EOF):
+			in.eof = true
+			if first && len(s) == 0 {
+				return false, nil
+			}
+			return true, fn(s, first)
+		default:
+			in.eof = true
+			return false, err
 		}
-		return nil, nil
 	}
-	in.eof = true
-	return nil, err
 }
 
 // close closes the input file, if any.

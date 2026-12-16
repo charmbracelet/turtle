@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/testutil"
@@ -871,4 +873,140 @@ func TestRunDoesNotReadUnusedStandardInput(t *testing.T) {
 
 func TestHelpVersion(t *testing.T) {
 	testutil.HelpVersion(t, New, "head", usage)
+}
+
+func TestRunElideLinesRing(t *testing.T) {
+	data := string(linesFile(2000))
+	lines := strings.SplitAfter(data, "\n")
+	long := strings.Repeat("x", 10000) + "\n"
+	tests := []testutil.Case{
+		{
+			Name: "count smaller than the file",
+			FS:   testFS(),
+			Args: []string{"-n", "-1500", "nlines.txt"},
+			Want: strings.Join(lines[:500], ""),
+		},
+		{
+			Name: "count equal to the file",
+			FS:   testFS(),
+			Args: []string{"-n", "-2000", "nlines.txt"},
+		},
+		{
+			Name: "count bigger than the file",
+			FS:   testFS(),
+			Args: []string{"-n", "-1000000000", "nlines.txt"},
+		},
+		{
+			Name: "count of one",
+			FS:   testFS(),
+			Args: []string{"-n", "-1", "nlines.txt"},
+			Want: strings.Join(lines[:1999], ""),
+		},
+		{
+			Name:  "items longer than the read buffer",
+			Stdin: strings.NewReader(strings.Repeat(long, 5) + "tail"),
+			Args:  []string{"-n", "-2"},
+			Want:  strings.Repeat(long, 4),
+		},
+		{
+			Name:  "zero-terminated items",
+			Stdin: strings.NewReader("a\x00b\x00c\x00d"),
+			Args:  []string{"-z", "-n", "-2"},
+			Want:  "a\x00b\x00",
+		},
+		{
+			Name:  "zero-terminated, count bigger than the input",
+			Stdin: strings.NewReader("a\x00b\x00"),
+			Args:  []string{"-z", "-n", "-3"},
+		},
+	}
+
+	testutil.Run(t, New, tests)
+}
+
+func TestRunElideBytes(t *testing.T) {
+	data := strings.Repeat("0123456789abcdef", 20000) // 320000 bytes
+	short := data[:70000]
+	counts := []struct {
+		name  string
+		count int
+	}{
+		{"count smaller than a read", 100},
+		{"count bigger than a read", 70000},
+		{"count of all but one byte", len(data) - 1},
+		{"count equal to the input", len(data)},
+		{"count bigger than the input", len(data) + 1},
+	}
+	var tests []testutil.Case
+	for _, c := range counts {
+		args := []string{"-c", fmt.Sprintf("-%d", c.count)}
+		tests = append(tests,
+			testutil.Case{
+				Name: c.name + ", seekable file",
+				FS:   fsx.MemoryFS{"f": {Data: []byte(data)}},
+				Args: append(args, "f"),
+				Want: data[:max(0, len(data)-c.count)],
+			},
+			testutil.Case{
+				Name:  c.name + ", pipe",
+				Stdin: strings.NewReader(data),
+				Args:  args,
+				Want:  data[:max(0, len(data)-c.count)],
+			},
+			testutil.Case{
+				Name:  c.name + ", pipe with one byte reads",
+				Stdin: iotest.OneByteReader(strings.NewReader(short)),
+				Args:  args,
+				Want:  short[:max(0, len(short)-c.count)],
+			},
+		)
+	}
+	testutil.Run(t, New, tests)
+
+	t.Run("standard input file read from an offset", func(t *testing.T) {
+		f, err := os.CreateTemp(t.TempDir(), "in")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString("0123456789"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Seek(3, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		testutil.Once(t, New, testutil.Case{Stdin: f, Args: []string{"-c", "-2"}, Want: "34567"})
+	})
+}
+
+func TestRunWriteErrorModes(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"lines", []string{"-n", "5"}},
+		{"bytes", []string{"-c", "5"}},
+		{"elided lines", []string{"-n", "-1"}},
+		{"elided bytes of a file", []string{"-c", "-1"}},
+		{"elided bytes of the standard input", []string{"-c", "-1", "-"}},
+		{"headers only", []string{"-v", "-n", "0"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stderr := new(bytes.Buffer)
+			rt := &coreutils.Runtime{
+				Stdin:  strings.NewReader("l1\nl2\nl3\n"),
+				Stdout: testutil.ErrorWriter{Err: errors.New("boom")},
+				Stderr: stderr,
+				FS:     testFS(),
+			}
+			err := New(rt).Run(t.Context(), append(tt.args, "lines.txt")...)
+			if code := testutil.ExitCode(t, err); code != 1 {
+				t.Errorf("Run() exit code = %d, want 1 (error = %v)", code, err)
+			}
+			if got, want := stderr.String(), "head: write error: boom\n"; got != want {
+				t.Errorf("Run() stderr = %q, want %q", got, want)
+			}
+		})
+	}
 }

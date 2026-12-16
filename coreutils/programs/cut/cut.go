@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"sort"
 	"strconv"
@@ -22,7 +23,7 @@ import (
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
 	"charm.land/turtle/coreutils/internal/numparse"
-	"charm.land/turtle/coreutils/internal/patherr"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/textutil"
 )
@@ -59,52 +60,22 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		inputs = append(inputs, input.Input{Stdin: true})
 	}
 
-	ok := true
-	for _, in := range inputs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !in.Stdin && in.Name == "" {
-			stdopts.Errorf(p.Runtime, "cut", "invalid zero-length file name")
-			ok = false
-			continue
-		}
-		if err := p.cut(ctx, in, opts); err != nil {
-			var writeErr *writeError
-			switch {
-			case errors.As(err, &writeErr):
-				stdopts.Errorf(p.Runtime, "cut", "write error: %v", writeErr.err)
-				return &coreutils.ExitError{Code: 1, Err: writeErr.err}
-			case ctx.Err() != nil:
-				return ctx.Err()
-			default:
-				stdopts.Errorf(p.Runtime, "cut", "%s: %v", in.Label(), patherr.Unwrap(err))
-				ok = false
-			}
-		}
-	}
-	if !ok {
-		return &coreutils.ExitError{Code: 1}
-	}
-	return nil
+	w := output.Stdout(p.Runtime, "cut")
+	return w.Finish(1, input.Each(ctx, p.Runtime, w, inputs, func(r io.ReadCloser, _ input.Input) error {
+		return p.cut(ctx, w, r, opts)
+	}))
 }
 
 // cut cuts the selected portions of each line of a single input.
-func (p *Prog) cut(ctx context.Context, in input.Input, opts options) error {
-	r, err := input.Open(p.Runtime, ctx, in)
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-
+func (p *Prog) cut(ctx context.Context, w *output.Writer, r io.Reader, opts options) error {
 	term := textutil.Delim(opts.zero)
 	return textutil.Each(ctx, r, term, func(rec []byte) error {
-		return p.cutLine(bytes.TrimSuffix(rec, []byte{term}), opts)
+		return p.cutLine(w, bytes.TrimSuffix(rec, []byte{term}), opts)
 	})
 }
 
 // cutLine writes the selected portions of a line to the standard output.
-func (p *Prog) cutLine(line []byte, opts options) error {
+func (p *Prog) cutLine(w *output.Writer, line []byte, opts options) error {
 	var out []byte
 	switch opts.mode {
 	case modeFields:
@@ -118,11 +89,10 @@ func (p *Prog) cutLine(line []byte, opts options) error {
 	default:
 		out = opts.cutBytes(line)
 	}
-	out = append(out, textutil.Delim(opts.zero))
-	if _, err := p.Stdout.Write(out); err != nil {
-		return &writeError{err: err}
+	if _, err := w.Write(out); err != nil {
+		return err
 	}
-	return nil
+	return w.WriteByte(textutil.Delim(opts.zero))
 }
 
 // mode is the kind of position a list selects.
@@ -510,21 +480,6 @@ func isCharEnd(bounds []int, pos, length int) bool {
 	}
 	i := sort.SearchInts(bounds, pos)
 	return i < len(bounds) && bounds[i] == pos
-}
-
-// writeError marks an error as coming from writing to the standard output.
-type writeError struct {
-	err error
-}
-
-// Error implements the error interface.
-func (e *writeError) Error() string {
-	return e.err.Error()
-}
-
-// Unwrap implements the interface to make writeError unwrapable.
-func (e *writeError) Unwrap() error {
-	return e.err
 }
 
 var _ coreutils.Program = (*Prog)(nil)

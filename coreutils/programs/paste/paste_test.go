@@ -1,10 +1,13 @@
 package paste
 
 import (
+	"bytes"
+	"errors"
 	"io/fs"
 	"strings"
 	"testing"
 
+	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/testutil"
 	"charm.land/turtle/fsx"
 )
@@ -511,4 +514,59 @@ func TestRunContext(t *testing.T) {
 
 func TestHelpVersion(t *testing.T) {
 	testutil.HelpVersion(t, New, "paste", usage)
+}
+
+func TestRunWriteError(t *testing.T) {
+	writeErr := errors.New("write failed")
+	const failed = "paste: write error: write failed\n"
+	tests := []struct {
+		name   string
+		args   []string
+		stderr string
+	}{
+		{"parallel", []string{"a.txt", "b.txt"}, failed},
+		{"serial", []string{"-s", "a.txt", "b.txt"}, failed},
+		{"serial, empty input", []string{"-s", "empty.txt"}, failed},
+		{"after a read error", []string{"-s", "a.txt", "sub"}, "paste: sub: invalid argument\n" + failed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stderr := new(bytes.Buffer)
+			rt := &coreutils.Runtime{
+				Stdout: testutil.ErrorWriter{Err: writeErr},
+				Stderr: stderr,
+				FS:     testFS(),
+			}
+			err := New(rt).Run(t.Context(), tt.args...)
+			if code := testutil.ExitCode(t, err); code != 1 {
+				t.Fatalf("Run() exit code = %d, want 1 (error = %v)", code, err)
+			}
+			if !errors.Is(err, writeErr) {
+				t.Errorf("errors.Is(Run(), writeErr) = false, want true (error = %v)", err)
+			}
+			if got := stderr.String(); got != tt.stderr {
+				t.Errorf("Run() stderr = %q, want %q", got, tt.stderr)
+			}
+		})
+	}
+}
+
+func TestRunSerialLongLines(t *testing.T) {
+	long := strings.Repeat("x", 10000)
+	tests := []testutil.Case{
+		{
+			Name:  "lines longer than the read buffer",
+			Stdin: strings.NewReader(long + "\n" + long + "\n" + long),
+			Args:  []string{"-s", "-d", ",;"},
+			Want:  long + "," + long + ";" + long + "\n",
+		},
+		{
+			Name:  "parallel lines longer than the read buffer",
+			Stdin: strings.NewReader(long + "\n" + long + "\n" + long),
+			Args:  []string{"-", "-"},
+			Want:  long + "\t" + long + "\n" + long + "\t\n",
+		},
+	}
+
+	testutil.Run(t, New, tests)
 }

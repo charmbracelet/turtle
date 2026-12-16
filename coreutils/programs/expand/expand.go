@@ -9,14 +9,14 @@ package expand
 import (
 	"bytes"
 	"context"
-	"errors"
+	"io"
 	"unicode/utf8"
 
 	"charm.land/turtle/coreutils"
 
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
-	"charm.land/turtle/coreutils/internal/patherr"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/tabutil"
 	"charm.land/turtle/coreutils/internal/textutil"
@@ -55,47 +55,19 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		inputs = append(inputs, input.Input{Stdin: true})
 	}
 
-	ok := true
-	for _, in := range inputs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !in.Stdin && in.Name == "" {
-			stdopts.Errorf(p.Runtime, "expand", "invalid zero-length file name")
-			ok = false
-			continue
-		}
-		if err := p.expand(ctx, in, opts); err != nil {
-			var writeErr *writeError
-			switch {
-			case errors.As(err, &writeErr):
-				stdopts.Errorf(p.Runtime, "expand", "write error: %v", writeErr.err)
-				return &coreutils.ExitError{Code: 1, Err: writeErr.err}
-			case ctx.Err() != nil:
-				return ctx.Err()
-			default:
-				stdopts.Errorf(p.Runtime, "expand", "%s: %v", in.Label(), patherr.Unwrap(err))
-				ok = false
-			}
-		}
-	}
-	if !ok {
-		return &coreutils.ExitError{Code: 1}
-	}
-	return nil
+	w := output.Stdout(p.Runtime, "expand")
+	return w.Finish(1, input.Each(ctx, p.Runtime, w, inputs, func(r io.ReadCloser, _ input.Input) error {
+		return p.expand(ctx, w, r, opts)
+	}))
 }
 
 // expand converts the tabs of a single input to spaces.
-func (p *Prog) expand(ctx context.Context, in input.Input, opts options) error {
-	r, err := input.Open(p.Runtime, ctx, in)
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-
+func (p *Prog) expand(ctx context.Context, w *output.Writer, r io.Reader, opts options) error {
 	nl := []byte{'\n'}
-	return textutil.Each(ctx, r, '\n', func(rec []byte) error {
-		return p.expandLine(bytes.TrimSuffix(rec, nl), opts, bytes.HasSuffix(rec, nl))
+	var buf []byte
+	return textutil.Each(ctx, r, '\n', func(rec []byte) (err error) {
+		buf, err = p.expandLine(w, buf[:0], bytes.TrimSuffix(rec, nl), opts, bytes.HasSuffix(rec, nl))
+		return err
 	})
 }
 
@@ -104,8 +76,7 @@ func (p *Prog) expand(ctx context.Context, in input.Input, opts options) error {
 // single space. With opts.initial, only the tabs of the leading blanks of
 // the line are converted: the first character which is neither a space nor
 // a tab, a backspace included, keeps the remaining tabs of the line as tabs.
-func (p *Prog) expandLine(line []byte, opts options, terminated bool) error {
-	out := make([]byte, 0, len(line))
+func (p *Prog) expandLine(w *output.Writer, out, line []byte, opts options, terminated bool) ([]byte, error) {
 	col := 0
 	convert := true
 	for i := 0; i < len(line); {
@@ -138,10 +109,8 @@ func (p *Prog) expandLine(line []byte, opts options, terminated bool) error {
 	if terminated {
 		out = append(out, '\n')
 	}
-	if _, err := p.Stdout.Write(out); err != nil {
-		return &writeError{err: err}
-	}
-	return nil
+	_, err := w.Write(out)
+	return out, err
 }
 
 // options holds the parsed command line options.
@@ -193,21 +162,6 @@ func parseFlags(args []string) (options, []string, error) {
 		return nil
 	})
 	return opts, operands, err
-}
-
-// writeError marks an error as coming from writing to the standard output.
-type writeError struct {
-	err error
-}
-
-// Error implements the error interface.
-func (e *writeError) Error() string {
-	return e.err.Error()
-}
-
-// Unwrap implements the interface to make writeError unwrapable.
-func (e *writeError) Unwrap() error {
-	return e.err
 }
 
 var _ coreutils.Program = (*Prog)(nil)
