@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 
 	turtle "charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/registry"
@@ -111,7 +112,7 @@ func New(opts ...Option) func(interp.ExecHandlerFunc) interp.ExecHandlerFunc {
 				if h.preferSystem(program, hc.Dir, hc.Env) {
 					return next(ctx, args)
 				}
-				rt := newRuntime(hc.Dir, environ(hc.Env), hc.Stdin, hc.Stdout, hc.Stderr, h.exec)
+				rt := newRuntime(hc.Dir, lazyEnviron(hc.Env), hc.Stdin, hc.Stdout, hc.Stderr, h.exec)
 				err := build(rt).Run(ctx, programArgs...)
 				if err != nil {
 					if ctx.Err() != nil {
@@ -144,10 +145,10 @@ func (h *handler) preferSystem(name, dir string, env shexpand.Environ) bool {
 	return err == nil
 }
 
-func newRuntime(dir string, env []string, stdin io.Reader, stdout, stderr io.Writer, exec turtle.ExecFunc) *turtle.Runtime {
+func newRuntime(dir string, env turtle.EnvironFunc, stdin io.Reader, stdout, stderr io.Writer, exec turtle.ExecFunc) *turtle.Runtime {
 	rt := turtle.SystemRuntime(dir)
 	rt.Stdin, rt.Stdout, rt.Stderr = stdin, stdout, stderr
-	rt.Environ = func() []string { return env }
+	rt.Environ = env
 	rt.Exec = exec
 	return rt
 }
@@ -203,7 +204,7 @@ func (h *handler) runNested(ctx context.Context, build turtle.NewFunc, opts turt
 	if stderr == nil {
 		stderr = h.hc.Stderr
 	}
-	rt := newRuntime(dir, env, stdin, stdout, stderr, h.exec)
+	rt := newRuntime(dir, func() []string { return env }, stdin, stdout, stderr, h.exec)
 	err := build(rt).Run(ctx, opts.Args...)
 	if err == nil {
 		return 0, nil
@@ -225,6 +226,13 @@ func (h *handler) resolveDir(dir string) string {
 		return filepath.Join(h.hc.Dir, dir)
 	}
 	return dir
+}
+
+// lazyEnviron lists the environment of env only once it's asked for, as
+// most utilities never read it.
+// It assumes env doesn't change while the utility runs.
+func lazyEnviron(env shexpand.Environ) turtle.EnvironFunc {
+	return sync.OnceValue(func() []string { return environ(env) })
 }
 
 // environ lists the exported variables of env as "name=value" strings, with

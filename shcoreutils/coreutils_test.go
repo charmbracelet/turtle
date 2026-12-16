@@ -357,3 +357,31 @@ func TestExecHandlerEnvironment(t *testing.T) {
 		}
 	})
 }
+
+func TestExecHandlerEnvironmentChanges(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		script string
+		want   string
+	}{
+		{"export between calls", "export FOO=1; printenv FOO; export FOO=2; printenv FOO", "1\n2\n"},
+		{"unset between calls", "export FOO=1; printenv FOO; unset FOO; printenv FOO || echo unset", "1\nunset\n"},
+		{"unexported", "FOO=1; printenv FOO || echo unset", "unset\n"},
+		{"export later", "FOO=1; printenv FOO || echo unset; export FOO; printenv FOO", "unset\n1\n"},
+		{"env sees changes", "export FOO=1; env | grep ^FOO=; export FOO=2; env | grep ^FOO=", "FOO=1\nFOO=2\n"},
+		{"unset local keeps outer", "export X=1; f(){ local X; printenv X; }; f", "1\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			out, err := runScript(t, t.TempDir(), test.script)
+			if err != nil {
+				t.Fatalf("unexpected error: %v (output %q)", err, out)
+			}
+			if out != test.want {
+				t.Errorf("got %q, want %q", out, test.want)
+			}
+		})
+	}
+}
