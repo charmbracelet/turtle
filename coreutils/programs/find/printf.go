@@ -125,27 +125,28 @@ func parseDirective(format string, i int, warn func(string, ...any)) (printfPiec
 	}
 }
 
-// write writes the format for one file.
+// write writes the format for one file, in a single write.
 func (f printfFormat) write(s *state, w io.Writer, file file) error {
+	var b strings.Builder
 	for _, piece := range f.pieces {
 		if piece.stop {
 			// \c: stop printing from this format and flush the output.
+			if _, err := io.WriteString(w, b.String()); err != nil {
+				return err
+			}
 			if flusher, ok := w.(interface{ Flush() error }); ok {
 				return flusher.Flush()
 			}
 			return nil
 		}
 		if piece.dir == 0 {
-			if _, err := io.WriteString(w, piece.lit); err != nil {
-				return err
-			}
+			b.WriteString(piece.lit)
 			continue
 		}
-		if _, err := io.WriteString(w, f.directive(s, piece, file)); err != nil {
-			return err
-		}
+		b.WriteString(f.directive(s, piece, file))
 	}
-	return nil
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 // directive returns what one % directive writes for a file.
@@ -397,21 +398,16 @@ func listFile(s *state, w io.Writer, f file) error {
 		nlink = int(st.Nlink)
 	}
 	date := fileTime(f.fi, 'm')
-	_, err := fmt.Fprintf(w, "%7d %6d %s %3d %-8s %-8s %8s %s %s",
+	line := fmt.Sprintf("%7d %6d %s %3d %-8s %-8s %8s %s %s",
 		st.Ino, blocks, filemode.String(f.fi.Mode()), nlink,
 		s.usernames.User(uint64(uid)), s.usernames.Group(uint64(gid)),
 		sizefmt.ByteSpec.Format(f.fi.Size()), lsTime(s, date), quoteName(f.name))
-	if err != nil {
-		return err
-	}
 	if f.fi.Mode()&fs.ModeSymlink != 0 {
 		if target := s.linkTarget(f); target != "" {
-			if _, err := fmt.Fprintf(w, " -> %s", quoteName(target)); err != nil {
-				return err
-			}
+			line += " -> " + quoteName(target)
 		}
 	}
-	_, err = fmt.Fprintln(w)
+	_, err := io.WriteString(w, line+"\n")
 	return err
 }
 

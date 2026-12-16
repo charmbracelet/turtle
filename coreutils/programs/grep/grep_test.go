@@ -727,7 +727,11 @@ func TestRunCancellationWhileWriting(t *testing.T) {
 					ctx, cancel := context.WithCancel(t.Context())
 					defer cancel()
 					stdout := &cancellingWriter{cancel: cancel}
-					rt := &coreutils.Runtime{Stdin: strings.NewReader(test.stdin), Stdout: stdout, Stderr: io.Discard}
+					// A terminal gets each line as it's written.
+					rt := &coreutils.Runtime{
+						Stdin: strings.NewReader(test.stdin), Stdout: stdout, Stderr: io.Discard,
+						IsTerminal: func(int) bool { return true },
+					}
 					if err := search.new(rt).Run(ctx, test.args...); !errors.Is(err, context.Canceled) {
 						t.Errorf("Run() error = %v, want context.Canceled", err)
 					}
@@ -961,4 +965,122 @@ func replayable(t *testing.T, r io.Reader) func() io.Reader {
 		t.Fatalf("ReadAll() error = %v", err)
 	}
 	return func() io.Reader { return bytes.NewReader(data) }
+}
+
+// TestRunWriteError checks that a failure to write the buffered output is
+// reported once, whatever wrote it, and makes grep exit with status 2.
+func TestRunWriteError(t *testing.T) {
+	const writeErr = "grep: write error: broken\n"
+	tests := []struct {
+		name     string
+		args     []string
+		wantErr  string
+		wantCode int
+	}{
+		{name: "lines", args: []string{"foo"}, wantErr: writeErr, wantCode: 2},
+		{name: "lines with no messages", args: []string{"-s", "foo"}, wantErr: writeErr, wantCode: 2},
+		{name: "line buffered", args: []string{"--line-buffered", "foo"}, wantErr: writeErr, wantCode: 2},
+		{name: "several inputs", args: []string{"foo", "-", "-"}, wantErr: writeErr, wantCode: 2},
+		{name: "count", args: []string{"-c", "foo"}, wantErr: writeErr, wantCode: 2},
+		{name: "names", args: []string{"-l", "foo"}, wantErr: writeErr, wantCode: 2},
+		{name: "quiet", args: []string{"-q", "foo"}},
+		{name: "no match", args: []string{"baz"}, wantCode: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stderr := new(bytes.Buffer)
+			rt := &coreutils.Runtime{Stdin: strings.NewReader("foo\nbar\n"), Stdout: failingWriter{}, Stderr: stderr}
+			err := New(rt).Run(t.Context(), test.args...)
+			code := 0
+			if exitErr, ok := errors.AsType[*coreutils.ExitError](err); ok {
+				code = exitErr.Code
+			} else if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if code != test.wantCode {
+				t.Errorf("Run() exit code = %d, want %d", code, test.wantCode)
+			}
+			if got := stderr.String(); got != test.wantErr {
+				t.Errorf("Run() stderr = %q, want %q", got, test.wantErr)
+			}
+		})
+	}
+}
+
+// TestRunDiagnosticOrder checks that a diagnostic comes after the output of
+// the inputs before it, though the output is buffered.
+func TestRunDiagnosticOrder(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "lines", args: []string{"foo", "a", "missing", "b"}, want: "a:foo\ngrep: missing: file does not exist\nb:foo\n"},
+		{name: "names", args: []string{"-l", "foo", "a", "missing", "b"}, want: "a\ngrep: missing: file does not exist\nb\n"},
+		{name: "counts", args: []string{"-c", "foo", "a", "missing", "b"}, want: "a:1\ngrep: missing: file does not exist\nb:1\n"},
+		{name: "recursive", args: []string{"-r", "foo", "a", "missing", "b"}, want: "a:foo\ngrep: missing: file does not exist\nb:foo\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			out := new(bytes.Buffer)
+			rt := &coreutils.Runtime{Stdout: out, Stderr: out, FS: fsx.MemoryFS{"a": {Data: []byte("foo\n")}, "b": {Data: []byte("foo\n")}}}
+			err := New(rt).Run(t.Context(), test.args...)
+			if exitErr, ok := errors.AsType[*coreutils.ExitError](err); !ok || exitErr.Code != 2 {
+				t.Errorf("Run() error = %v, want exit status 2", err)
+			}
+			if got := out.String(); got != test.want {
+				t.Errorf("output = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+// failingWriter fails every write.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken") }
+
+// TestRunBuffering checks that the output is written in one go, or record by
+// record with --line-buffered.
+func TestRunBuffering(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		input      string
+		wantWrites int
+	}{
+		{name: "lines", args: []string{"foo"}, wantWrites: 1},
+		{name: "names", args: []string{"-l", "foo", "-", "-"}, wantWrites: 1},
+		{name: "line buffered", args: []string{"--line-buffered", "foo"}, wantWrites: 2},
+		{name: "line buffered names", args: []string{"--line-buffered", "-c", "foo", "-", "-"}, wantWrites: 2},
+		{name: "null data", args: []string{"-z", "foo"}, input: "foo 1\x00bar\x00foo 2\x00", wantWrites: 1},
+		{name: "null data line buffered", args: []string{"-z", "--line-buffered", "foo"}, input: "foo 1\x00bar\x00foo 2\x00", wantWrites: 2},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := test.input
+			if input == "" {
+				input = "foo 1\nbar\nfoo 2\n"
+			}
+			stdout := new(countingWriter)
+			rt := &coreutils.Runtime{Stdin: strings.NewReader(input), Stdout: stdout, Stderr: io.Discard}
+			if err := New(rt).Run(t.Context(), test.args...); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if stdout.writes != test.wantWrites {
+				t.Errorf("writes = %d, want %d (output %q)", stdout.writes, test.wantWrites, stdout.String())
+			}
+		})
+	}
+}
+
+// countingWriter counts the writes to it.
+type countingWriter struct {
+	bytes.Buffer
+	writes int
+}
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	w.writes++
+	return w.Buffer.Write(p)
 }

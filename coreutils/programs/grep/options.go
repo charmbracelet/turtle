@@ -32,10 +32,11 @@ type options struct {
 	// lines: 0 by default, 1 with -H and -1 with -h.
 	filename int8
 
-	label      string
-	initialTab bool
-	nullName   bool // -Z
-	nullData   bool // -z
+	label        string
+	initialTab   bool
+	lineBuffered bool // --line-buffered
+	nullName     bool // -Z
+	nullData     bool // -z
 
 	after        int64
 	before       int64

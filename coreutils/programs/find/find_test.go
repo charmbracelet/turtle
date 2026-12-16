@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/glob"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/fsx"
 )
 
@@ -974,5 +976,172 @@ func TestRunSelfReferentialSymlink(t *testing.T) {
 	}
 	if want := "find: './self': "; !strings.HasPrefix(stderr.String(), want) {
 		t.Errorf("Run() stderr = %q, want it to start with %q", stderr.String(), want)
+	}
+}
+
+// TestRunBufferedOutput checks that the buffered standard output is flushed
+// before a utility writes to it and before the -ok prompt, so the output
+// keeps its order.
+func TestRunBufferedOutput(t *testing.T) {
+	tests := []struct {
+		name  string
+		args  []string
+		stdin string
+		want  string
+	}{
+		{
+			name: "exec after print",
+			args: []string{".", "-type", "f", "-print", "-exec", "echo", "{}", ";"},
+			want: "./a\necho ./a\n./b\necho ./b\n",
+		},
+		{
+			name: "print after exec",
+			args: []string{".", "-type", "f", "-exec", "echo", "{}", ";", "-printf", "%f\n"},
+			want: "echo ./a\na\necho ./b\nb\n",
+		},
+		{
+			name: "aggregating exec",
+			args: []string{".", "-type", "f", "-print", "-exec", "echo", "{}", "+"},
+			want: "./a\n./b\necho ./a ./b\n",
+		},
+		{
+			name: "fprint to the standard output",
+			args: []string{".", "-type", "f", "-fprint", "/dev/stdout", "-exec", "echo", "{}", ";", "-print"},
+			want: "./a\necho ./a\n./a\n./b\necho ./b\n./b\n",
+		},
+		{
+			name:  "ok prompt",
+			args:  []string{".", "-type", "f", "-print", "-ok", "echo", "{}", ";"},
+			stdin: "y\nn\n",
+			want:  "./a\necho ./a ? echo ./a\n./b\necho ./b ? ",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			// The prompts and the utilities share the output of find.
+			out := new(bytes.Buffer)
+			rt := &coreutils.Runtime{
+				Stdin:  strings.NewReader(test.stdin),
+				Stdout: out,
+				Stderr: out,
+				FS:     fsx.MemoryFS{"a": {}, "b": {}},
+				Clock:  func() time.Time { return testNow },
+			}
+			rt.Exec = func(_ context.Context, opts coreutils.ExecOpts) (int, error) {
+				_, err := io.WriteString(rt.Stdout, opts.Name+" "+strings.Join(opts.Args, " ")+"\n")
+				return 0, err
+			}
+			if err := New(rt).Run(t.Context(), test.args...); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if got := out.String(); got != test.want {
+				t.Errorf("output = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+// TestRunWriteError checks that a failure to write the buffered standard
+// output is reported once and makes find exit nonzero.
+func TestRunWriteError(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "print", args: []string{"a", "-print"}},
+		{name: "print0", args: []string{"a", "-print0"}},
+		{name: "printf", args: []string{"a", "-printf", "%p %s\n"}},
+		{name: "printf stopped", args: []string{"a", "-printf", "%p\\c"}},
+		{name: "ls", args: []string{"a", "-ls"}},
+		{name: "fprint to the standard output", args: []string{"a", "-fprint", "/dev/stdout"}},
+		{name: "before exec", args: []string{"a", "-print", "-exec", "true", ";"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stderr := new(bytes.Buffer)
+			rt := &coreutils.Runtime{
+				Stdout: failingWriter{},
+				Stderr: stderr,
+				FS:     fsx.MemoryFS{"a": {}},
+				Clock:  func() time.Time { return testNow },
+				Exec:   func(context.Context, coreutils.ExecOpts) (int, error) { return 0, nil },
+			}
+			err := New(rt).Run(t.Context(), test.args...)
+			if exitErr, ok := errors.AsType[*coreutils.ExitError](err); !ok || exitErr.Code != 1 {
+				t.Errorf("Run() error = %v, want exit status 1", err)
+			}
+			if got, want := stderr.String(), "find: write error: broken\n"; got != want {
+				t.Errorf("Run() stderr = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestWriteError checks that only the write errors of the standard output
+// are left for Run to report, and not those of an output file.
+func TestWriteError(t *testing.T) {
+	tests := []struct {
+		name       string
+		stdout     bool
+		wantStderr string
+	}{
+		{name: "the standard output", stdout: true},
+		{name: "an output file", wantStderr: "find: write error: broken\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stderr := new(bytes.Buffer)
+			rt := &coreutils.Runtime{Stdout: failingWriter{}, Stderr: stderr}
+			s := &state{p: &Prog{Runtime: rt}, stdout: output.Stdout(rt, "find")}
+			var w io.Writer = failingWriter{}
+			if test.stdout {
+				w = s.stdout
+			}
+			_, err := io.WriteString(w, "x")
+			if test.stdout {
+				err = s.stdout.Flush()
+			}
+			s.writeError(err)
+			if got := stderr.String(); got != test.wantStderr {
+				t.Errorf("stderr = %q, want %q", got, test.wantStderr)
+			}
+			if s.failed != (test.wantStderr != "") {
+				t.Errorf("failed = %v, want %v", s.failed, test.wantStderr != "")
+			}
+		})
+	}
+}
+
+// TestRunWriteErrorOnce checks that a failure to write the standard output
+// is reported once, however many files are written after it.
+func TestRunWriteErrorOnce(t *testing.T) {
+	files := fsx.MemoryFS{}
+	for i := range 3000 {
+		files[fmt.Sprintf("d/file%04d", i)] = &fsx.MemoryFile{}
+	}
+	stderr := new(bytes.Buffer)
+	rt := &coreutils.Runtime{Stdout: failingWriter{}, Stderr: stderr, FS: files, Clock: func() time.Time { return testNow }}
+	err := New(rt).Run(t.Context(), "d", "-print")
+	if exitErr, ok := errors.AsType[*coreutils.ExitError](err); !ok || exitErr.Code != 1 {
+		t.Errorf("Run() error = %v, want exit status 1", err)
+	}
+	if got, want := stderr.String(), "find: write error: broken\n"; got != want {
+		t.Errorf("Run() stderr = %q, want %q", got, want)
+	}
+}
+
+// failingWriter fails every write.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken") }
+func TestRunDiagnosticOrder(t *testing.T) {
+	out := new(bytes.Buffer)
+	rt := &coreutils.Runtime{Stdout: out, Stderr: out, FS: fsx.MemoryFS{"a": {}, "b": {}}, Clock: func() time.Time { return testNow }}
+	err := New(rt).Run(t.Context(), "a", "missing", "b")
+	if exitErr, ok := errors.AsType[*coreutils.ExitError](err); !ok || exitErr.Code != 1 {
+		t.Errorf("Run() error = %v, want exit status 1", err)
+	}
+	if got, want := out.String(), "a\nfind: 'missing': file does not exist\nb\n"; got != want {
+		t.Errorf("output = %q, want %q", got, want)
 	}
 }

@@ -5,9 +5,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
+	"strconv"
 
 	"charm.land/turtle/coreutils/internal/ctxio"
 	"charm.land/turtle/coreutils/internal/textutil"
@@ -269,7 +269,7 @@ func (s *searcher) finish() {
 		if s.w.multi {
 			prefix = s.col.colorize(s.col.fieldColor('f'), s.in.label(s.opts)) + sep
 		}
-		fmt.Fprintf(s.p.Stdout, "%s%d\n", prefix, s.count)
+		s.p.printSummary(prefix + strconv.FormatInt(s.count, 10) + "\n")
 	case 'L':
 		if !s.selected {
 			s.p.printName(s.in.label(s.opts), s.opts, s.col)

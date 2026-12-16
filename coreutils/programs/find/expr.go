@@ -2,7 +2,7 @@ package find
 
 import (
 	"errors"
-	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/user"
@@ -19,7 +19,6 @@ import (
 	"charm.land/turtle/coreutils/internal/filemode"
 	"charm.land/turtle/coreutils/internal/patherr"
 
-	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/fsx"
 )
 
@@ -451,9 +450,8 @@ func (e printExpr) eval(s *state, f file) bool {
 	if e.zero {
 		ending = "\x00"
 	}
-	if _, err := fmt.Fprint(s.out(e.file), f.name, ending); err != nil {
-		stdopts.Errorf(s.p.Runtime, "find", "write error: %v", err)
-		s.failed = true
+	if _, err := io.WriteString(s.out(e.file), f.name+ending); err != nil {
+		s.writeError(err)
 	}
 	return true
 }
@@ -465,8 +463,7 @@ type lsExpr struct {
 
 func (e lsExpr) eval(s *state, f file) bool {
 	if err := listFile(s, s.out(e.file), f); err != nil {
-		stdopts.Errorf(s.p.Runtime, "find", "write error: %v", err)
-		s.failed = true
+		s.writeError(err)
 	}
 	return true
 }
@@ -479,8 +476,7 @@ type printfExpr struct {
 
 func (e printfExpr) eval(s *state, f file) bool {
 	if err := e.format.write(s, s.out(e.file), f); err != nil {
-		stdopts.Errorf(s.p.Runtime, "find", "write error: %v", err)
-		s.failed = true
+		s.writeError(err)
 	}
 	return true
 }
@@ -589,7 +585,7 @@ func (e deleteExpr) eval(s *state, f file) bool {
 	if s.opts.ignoreRace && errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
-	stdopts.Errorf(s.p.Runtime, "find", "cannot delete '%s': %v", f.name, patherr.Unwrap(err))
+	s.stdout.Errorf("cannot delete '%s': %v", f.name, patherr.Unwrap(err))
 	s.failed = true
 	return false
 }

@@ -39,7 +39,7 @@ func New(rt *coreutils.Runtime) coreutils.Program {
 
 // Run evaluates an expression on every file of the hierarchy below each
 // path operand.
-func (p *Prog) Run(ctx context.Context, args ...string) error {
+func (p *Prog) Run(ctx context.Context, args ...string) (runErr error) {
 	if done, err := stdopts.Check(p.Runtime, "find", usage, optSet, args); done {
 		return err
 	}
@@ -83,7 +83,9 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		p: p, ctx: ctx, opts: opts, now: p.Now(),
 		execs: execs, outFiles: map[string]io.Writer{},
 		usernames: usernames.Names{},
+		stdout:    output.Stdout(p.Runtime, "find"),
 	}
+	defer func() { runErr = s.stdout.Finish(1, runErr) }()
 	if err := s.openOutFiles(outFiles); err != nil {
 		return &coreutils.ExitError{Code: 1}
 	}
@@ -114,11 +116,11 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 					return nil
 				}
 				if msg, isDirErr := walk.DirError(name, err); isDirErr {
-					stdopts.Errorf(p.Runtime, "find", "%s", msg)
+					s.stdout.Errorf("%s", msg)
 				} else if perr, ok := errors.AsType[*fs.PathError](err); ok {
-					stdopts.Errorf(p.Runtime, "find", "'%s': %v", name, perr.Err)
+					s.stdout.Errorf("'%s': %v", name, perr.Err)
 				} else {
-					stdopts.Errorf(p.Runtime, "find", "%v", err)
+					s.stdout.Errorf("%v", err)
 				}
 				s.failed = true
 				return nil
@@ -199,7 +201,7 @@ func (s *state) openOutFiles(names []string) error {
 		}
 		switch name {
 		case "/dev/stdout":
-			s.outFiles[name] = s.p.Stdout
+			s.outFiles[name] = s.stdout
 			continue
 		case "/dev/stderr":
 			s.outFiles[name] = s.p.Stderr
@@ -226,7 +228,7 @@ func (s *state) closeOutFiles() {
 	s.outClosers = nil
 	for _, f := range closers {
 		if err := f.Close(); err != nil {
-			stdopts.Errorf(s.p.Runtime, "find", "close failed: %v", err)
+			s.stdout.Errorf("close failed: %v", err)
 			s.failed = true
 		}
 	}
@@ -237,11 +239,21 @@ func (s *state) flushOutFiles() {
 	for _, f := range s.outClosers {
 		if flusher, ok := f.(interface{ Flush() error }); ok {
 			if err := flusher.Flush(); err != nil {
-				stdopts.Errorf(s.p.Runtime, "find", "write error: %v", err)
+				s.stdout.Errorf("write error: %v", err)
 				s.failed = true
 			}
 		}
 	}
+}
+
+// writeError reports a failed write to an output file. The ones of the
+// standard output are left for Run to report once, at the end.
+func (s *state) writeError(err error) {
+	if errors.As(err, new(*output.WriteError)) {
+		return
+	}
+	s.stdout.Errorf("write error: %v", err)
+	s.failed = true
 }
 
 // state is the evaluation state shared by the whole traversal.
@@ -258,6 +270,7 @@ type state struct {
 	stdin      *bufio.Reader
 	outFiles   map[string]io.Writer
 	outClosers []io.Closer     // the output files that were opened
+	stdout     *output.Writer  // the buffered standard output
 	usernames  usernames.Names // the cached user and group names
 }
 
@@ -265,7 +278,7 @@ type state struct {
 // standard output for the empty name.
 func (s *state) out(name string) io.Writer {
 	if name == "" {
-		return s.p.Stdout
+		return s.stdout
 	}
 	return s.outFiles[name]
 }

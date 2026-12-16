@@ -331,9 +331,10 @@ func parseFlags(args []string) (options, []string, error) {
 			return opts.addSelector(value, true)
 		case optLabel:
 			opts.label = value
-		case optLineBuffered, optMmap:
-			// The output is already written line by line, and the input
-			// read directly.
+		case optLineBuffered:
+			opts.lineBuffered = true
+		case optMmap:
+			// The input is read directly.
 		case optNoGroupSep:
 			opts.groupSepNo = true
 		case optNoIgnoreCase:

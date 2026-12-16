@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"charm.land/turtle/coreutils/internal/patherr"
-	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/walk"
 )
 
@@ -36,7 +35,7 @@ func (p *Prog) runRecursive(ctx context.Context, m *matcher, opts options, files
 			// The standard input is searched as it is, without recursing.
 			matched, err := p.searchFile(ctx, m, searchInput{name: name, stdin: true}, opts, multiple, col, &wrote)
 			if err != nil {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || isWriteError(err) {
 					return err
 				}
 				p.reportAccess("(standard input)", err, opts)
@@ -80,7 +79,7 @@ func (p *Prog) walkOperand(ctx context.Context, m *matcher, opts options, name s
 				return ctx.Err()
 			}
 			if !opts.suppress {
-				stdopts.Errorf(p.Runtime, "grep", "%s: %v", trim(name), patherr.Unwrap(err))
+				p.out.Errorf("%s: %v", trim(name), patherr.Unwrap(err))
 			}
 			*failed = true
 			return nil
@@ -106,7 +105,7 @@ func (p *Prog) walkOperand(ctx context.Context, m *matcher, opts options, name s
 		name = trim(name)
 		matched, err := p.searchFile(ctx, m, searchInput{name: name, fsName: fsName}, opts, multiple, col, wrote)
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || isWriteError(err) {
 				return false, err
 			}
 			p.reportAccess(name, err, opts)

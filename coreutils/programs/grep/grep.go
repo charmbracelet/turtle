@@ -10,6 +10,7 @@ import (
 	"charm.land/turtle/coreutils"
 
 	"charm.land/turtle/coreutils/internal/input"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/textutil"
@@ -27,6 +28,8 @@ type Prog struct {
 	// buf and low are the buffers of the prefiltered searches, kept for
 	// the next input. Tests start buf small to cross its edges.
 	buf, low []byte
+
+	out *output.Writer // the buffered standard output of a run
 }
 
 // New returns a new Prog.
@@ -36,12 +39,21 @@ func New(rt *coreutils.Runtime) coreutils.Program {
 
 // Run writes the input lines matching the patterns.
 func (p *Prog) Run(ctx context.Context, args ...string) error {
+	p.out = output.Stdout(p.Runtime, "grep")
+	return p.out.Finish(2, p.run(ctx, args))
+}
+
+// run is Run, leaving the output to flush to the caller.
+func (p *Prog) run(ctx context.Context, args []string) error {
 	if done, err := stdopts.Check(p.Runtime, "grep", usage, optSet, args); done {
 		return err
 	}
 	opts, operands, err := parseFlags(args)
 	if err != nil {
 		return stdopts.UsageError(p.Runtime, "grep", err)
+	}
+	if opts.lineBuffered {
+		p.out.LineBuffered(textutil.Delim(opts.nullData))
 	}
 	if err := p.readSelectors(ctx, &opts); err != nil {
 		return err
@@ -93,7 +105,7 @@ func (p *Prog) runInputs(ctx context.Context, m *matcher, opts options, files []
 		}
 		matched, err := p.searchFile(ctx, m, si, opts, multiple, col, &wrote)
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || isWriteError(err) {
 				return selected, failed, err
 			}
 			p.reportAccess(fileLabel(in, opts), err, opts)
@@ -107,6 +119,13 @@ func (p *Prog) runInputs(ctx context.Context, m *matcher, opts options, files []
 		}
 	}
 	return selected, failed, nil
+}
+
+// isWriteError reports whether err is a failure to write the standard
+// output, which stops the search.
+func isWriteError(err error) bool {
+	_, ok := errors.AsType[*output.WriteError](err)
+	return ok
 }
 
 // exitStatus returns the error standing for the exit status of a search.
@@ -127,7 +146,7 @@ func (p *Prog) reportAccess(label string, err error, opts options) {
 		err = patherr.Unwrap(accessErr.err)
 	}
 	if !opts.suppress {
-		stdopts.Errorf(p.Runtime, "grep", "%s: %v", label, err)
+		p.out.Errorf("%s: %v", label, err)
 	}
 }
 

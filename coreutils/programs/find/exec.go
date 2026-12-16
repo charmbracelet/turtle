@@ -6,17 +6,17 @@ import (
 	"strings"
 
 	"charm.land/turtle/coreutils"
-	"charm.land/turtle/coreutils/internal/stdopts"
 )
 
 // runExec runs one utility invocation, reporting its exit status. A failure
 // to run it at all sets the failure flag of the traversal.
 func (s *state) runExec(dir string, args []string) int {
 	if s.p.Exec == nil {
-		stdopts.Errorf(s.p.Runtime, "find", "no command execution available")
+		s.stdout.Errorf("no command execution available")
 		s.failed = true
 		return 1
 	}
+	_ = s.stdout.Flush()
 	status, err := s.p.Exec(s.ctx, coreutils.ExecOpts{Name: args[0], Args: args[1:], Dir: dir, Env: s.p.EnvList()})
 	return execResult(s, args[0], status, err)
 }
@@ -28,7 +28,7 @@ func execResult(s *state, name string, status int, err error) int {
 		if s.ctx.Err() != nil {
 			return 1
 		}
-		stdopts.Errorf(s.p.Runtime, "find", "%s: %v", name, err)
+		s.stdout.Errorf("%s: %v", name, err)
 		s.failed = true
 		return 1
 	}
@@ -95,6 +95,7 @@ func (s *state) confirm(args []string) bool {
 	if s.stdin == nil {
 		s.stdin = bufio.NewReader(s.p.Stdin)
 	}
+	_ = s.stdout.Flush()
 	fmt.Fprint(s.p.Stderr, strings.Join(args, " "), " ? ")
 	line, err := s.stdin.ReadString('\n')
 	if err != nil && line == "" {

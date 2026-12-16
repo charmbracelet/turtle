@@ -1,7 +1,7 @@
 package grep
 
 import (
-	"fmt"
+	"bytes"
 	"strconv"
 	"strings"
 )
@@ -24,6 +24,7 @@ type filePrinter struct {
 	pending  []futureLine // the leading context candidates
 	after    int64        // trailing context lines still to be written
 	numWidth int          // the width the numbers are padded to, with -T
+	buf      bytes.Buffer // the output line being built
 }
 
 // futureLine is a line held as leading context.
@@ -120,11 +121,12 @@ func (w *filePrinter) leading() int64 {
 
 // match writes one matched part of a line, as the -o option asks for.
 func (w *filePrinter) match(selected bool, num, off int64, data []byte) {
-	var b strings.Builder
-	w.prefix(&b, selected, num, off, len(data))
-	b.WriteString(w.col.colorize(w.col.matchColor(selected), string(data)))
+	b := &w.buf
+	b.Reset()
+	w.prefix(b, selected, num, off, len(data))
+	w.colored(b, w.col.matchColor(selected), data)
 	b.WriteString(w.eol)
-	w.print(b.String())
+	w.print(b.Bytes())
 }
 
 // binaryMatches writes that a binary input matches, in place of its lines.
@@ -132,7 +134,7 @@ func (w *filePrinter) match(selected bool, num, off int64, data []byte) {
 // does, but it's no group itself, so no separator comes before it.
 func (w *filePrinter) binaryMatches() {
 	*w.runWrote = true
-	w.print("Binary file " + w.label + " matches\n")
+	w.print([]byte("Binary file " + w.label + " matches\n"))
 }
 
 // write writes one output line, with the separator between groups of
@@ -158,11 +160,12 @@ func (w *filePrinter) write(selected bool, num, off int64, data []byte) {
 		}
 		return
 	}
-	var b strings.Builder
-	w.prefix(&b, selected, num, off, len(data))
-	w.content(&b, selected, data, matches)
+	b := &w.buf
+	b.Reset()
+	w.prefix(b, selected, num, off, len(data))
+	w.content(b, selected, data, matches)
 	b.WriteString(w.eol)
-	w.print(b.String())
+	w.print(b.Bytes())
 }
 
 // matches returns where the patterns match a line being written, when its
@@ -182,7 +185,7 @@ func (w *filePrinter) matches(selected bool, data []byte) [][]int {
 // prefix writes the fields that prefix an output line: the file name, the
 // line number and the byte offset, always in that order, and the tab that
 // -T puts before the content.
-func (w *filePrinter) prefix(b *strings.Builder, selected bool, num, off int64, len int) {
+func (w *filePrinter) prefix(b *bytes.Buffer, selected bool, num, off int64, len int) {
 	sep := byte(':')
 	if !selected {
 		sep = '-'
@@ -197,11 +200,11 @@ func (w *filePrinter) prefix(b *strings.Builder, selected bool, num, off int64, 
 		fields++
 	}
 	if w.opts.lineNum {
-		w.field(b, w.numString(num), 'l', sep)
+		w.numField(b, num, 'l', sep)
 		fields++
 	}
 	if w.opts.byteOffset {
-		w.field(b, w.numString(off), 'b', sep)
+		w.numField(b, off, 'b', sep)
 		fields++
 	}
 	if w.opts.initialTab && fields > 0 && len > 0 {
@@ -219,8 +222,23 @@ func (w *filePrinter) numString(n int64) string {
 	return s
 }
 
+// numField writes one prefix field of a line number or byte offset.
+func (w *filePrinter) numField(b *bytes.Buffer, n int64, which, sep byte) {
+	if w.col != nil {
+		w.field(b, w.numString(n), which, sep)
+		return
+	}
+	var digits [20]byte
+	num := strconv.AppendInt(digits[:0], n, 10)
+	for range w.numWidth - len(num) {
+		b.WriteByte(' ')
+	}
+	b.Write(num)
+	b.WriteByte(sep)
+}
+
 // field writes one prefix field, with the separator that follows it.
-func (w *filePrinter) field(b *strings.Builder, text string, which, sep byte) {
+func (w *filePrinter) field(b *bytes.Buffer, text string, which, sep byte) {
 	b.WriteString(w.col.colorize(w.col.fieldColor(which), text))
 	b.WriteString(w.col.sepColor(string(sep)))
 }
@@ -228,7 +246,7 @@ func (w *filePrinter) field(b *strings.Builder, text string, which, sep byte) {
 // content writes the content of an output line, surrounding the parts
 // between the matches with the line colors and the matches with the match
 // ones.
-func (w *filePrinter) content(b *strings.Builder, selected bool, data []byte, matches [][]int) {
+func (w *filePrinter) content(b *bytes.Buffer, selected bool, data []byte, matches [][]int) {
 	lc := w.col.lineColor(selected)
 	mc := w.col.matchColor(selected)
 	pos := 0
@@ -237,14 +255,24 @@ func (w *filePrinter) content(b *strings.Builder, selected bool, data []byte, ma
 			continue
 		}
 		if loc[0] > pos {
-			b.WriteString(w.col.colorize(lc, string(data[pos:loc[0]])))
+			w.colored(b, lc, data[pos:loc[0]])
 		}
-		b.WriteString(w.col.colorize(mc, string(data[loc[0]:loc[1]])))
+		w.colored(b, mc, data[loc[0]:loc[1]])
 		pos = loc[1]
 	}
 	if pos < len(data) {
-		b.WriteString(w.col.colorize(lc, string(data[pos:])))
+		w.colored(b, lc, data[pos:])
 	}
+}
+
+// colored writes text colored with seq, copying it as it is when there's
+// no color to surround it with.
+func (w *filePrinter) colored(b *bytes.Buffer, seq string, text []byte) {
+	if w.col == nil || seq == "" {
+		b.Write(text)
+		return
+	}
+	b.WriteString(w.col.colorize(seq, string(text)))
 }
 
 // separator writes the line that separates two groups of context lines.
@@ -252,25 +280,31 @@ func (w *filePrinter) separator() {
 	if w.opts.groupSepNo || !w.opts.context() {
 		return
 	}
-	b := w.col.sepColor(w.opts.groupSep) + w.eol
-	w.print(b)
+	w.print([]byte(w.col.sepColor(w.opts.groupSep) + w.eol))
 }
 
 // print writes one output line, holding the first write error.
-func (w *filePrinter) print(line string) {
+func (w *filePrinter) print(line []byte) {
 	if w.err != nil {
 		return
 	}
-	if _, err := fmt.Fprint(w.p.Stdout, line); err != nil {
+	if _, err := w.p.out.Write(line); err != nil {
 		w.err = err
 	}
 }
 
-// name writes the name of an input, as the -l and -L options ask for.
+// printName writes the name of an input, as the -l and -L options ask for.
+// Like the counts, it ignores the write errors.
 func (p *Prog) printName(name string, opts options, col *colors) {
 	eol := "\n"
 	if opts.nullName {
 		eol = "\x00"
 	}
-	fmt.Fprint(p.Stdout, col.colorize(col.fieldColor('f'), name)+eol)
+	p.printSummary(col.colorize(col.fieldColor('f'), name) + eol)
+}
+
+// printSummary writes the line summing up an input, ignoring the write
+// errors.
+func (p *Prog) printSummary(line string) {
+	_, _ = p.out.WriteString(line)
 }
