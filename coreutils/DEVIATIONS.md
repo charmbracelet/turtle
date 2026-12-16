@@ -738,9 +738,15 @@
   Info-ZIP exits 16; the `-f` and `-u` modes stay silent when nothing
   changed, where Info-ZIP also is, but its other modes print the "zip
   error: Nothing to do!" report only when no operand matched.
-* Each file is read wholly in memory to decide between deflating and
-  storing it, and an update rebuilds the whole archive through a sibling
-  `archive.zip.tmp` file which is renamed over the original, copying the
-  untouched entries as they are stored.
+* Each file is streamed once before the archive is written, to learn its
+  checksum and to decide between deflating and storing it, keeping the
+  deflated payloads in memory up to 64 MiB in all; the files past that
+  budget, and the stored ones, are read again when written. A file which
+  changed between the two reads aborts with exit status 18, leaving an
+  existing archive untouched and removing a new one. Inputs which aren't
+  regular files, like pipes, are read once and always kept in memory.
+* An update rebuilds the whole archive through a sibling `archive.zip.tmp`
+  file which is renamed over the original, copying the untouched entries
+  as they are stored.
 * Archive comments keep plain newlines, not the CR/LF pairs the Info-ZIP
   prompts write.

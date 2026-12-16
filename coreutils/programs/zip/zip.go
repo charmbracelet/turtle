@@ -12,12 +12,10 @@ package zip
 
 import (
 	"archive/zip"
-	"bytes"
 	"compress/flate"
 	"context"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"io/fs"
 	"path"
@@ -26,7 +24,6 @@ import (
 	"strings"
 
 	"charm.land/turtle/coreutils"
-	"charm.land/turtle/coreutils/internal/ctxio"
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/stdopts"
@@ -36,11 +33,13 @@ import (
 // Prog is the zip core utility.
 type Prog struct {
 	*coreutils.Runtime
+
+	budget int // the payloadBudget, which tests lower
 }
 
 // New returns a new Prog.
 func New(rt *coreutils.Runtime) coreutils.Program {
-	return &Prog{Runtime: rt}
+	return &Prog{Runtime: rt, budget: payloadBudget}
 }
 
 var _ coreutils.NewFunc = New
@@ -186,7 +185,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		}
 	}
 
-	a := &archiver{rt: p.Runtime, opts: opts}
+	a := &archiver{rt: p.Runtime, opts: opts, budget: p.budget}
 	defer a.closeStdin()
 	var runErr error
 	if opts.mode == modeDelete {
@@ -280,9 +279,10 @@ type archiver struct {
 	opts    options
 	archive string
 
-	// tmp is the sibling temporary file the archive is rebuilt through,
-	// empty when the archive is created from scratch.
-	tmp string
+	// created is the file this run writes the archive to, removed when the
+	// run gives up on it: the archive itself, or the sibling temporary file
+	// an existing one is rebuilt through.
+	created string
 
 	stdin *zipcore.LineReader
 
@@ -305,15 +305,21 @@ type archiver struct {
 	changed    bool
 	size       uint64
 	compressed uint64
+
+	// budget is what's left of the memory the payloads kept by measure
+	// may take; deflater and buf are shared by the entries.
+	budget   int
+	deflater *flate.Writer
+	buf      []byte
 }
 
 // write is one entry to write into the archive, with the verb its report
-// line uses. data holds its contents, read before the archive is rewritten,
+// line uses. sum is what reading it found before the archive is rewritten,
 // so an unreadable input leaves the member it's replacing untouched.
 type write struct {
 	entry *entry
 	verb  string
-	data  []byte
+	sum   summary
 }
 
 // status returns the exit error matching the problems found so far, following
@@ -333,11 +339,11 @@ func (a *archiver) status() error {
 
 // report prints the line of an entry the archive takes, unless the run is
 // quiet.
-func (a *archiver) report(verb, name string, size, compressed int) {
+func (a *archiver) report(verb, name string, size, compressed int64) {
 	if a.opts.quiet {
 		return
 	}
-	method, ratio := "stored", 0
+	method, ratio := "stored", int64(0)
 	if compressed < size {
 		method, ratio = "deflated", 100-100*compressed/max(size, 1)
 	}
@@ -485,7 +491,7 @@ func (a *archiver) update(ctx context.Context, operand string, inputs []string) 
 			writes = append(writes, w)
 			continue
 		}
-		data, ok := a.read(ctx, w.entry)
+		sum, ok := a.measure(ctx, w.entry)
 		if !ok {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -493,7 +499,7 @@ func (a *archiver) update(ctx context.Context, operand string, inputs []string) 
 			delete(a.replacing, w.entry.name)
 			continue
 		}
-		w.data = data
+		w.sum = sum
 		writes = append(writes, w)
 	}
 	a.writes = writes
@@ -523,7 +529,7 @@ func (a *archiver) update(ctx context.Context, operand string, inputs []string) 
 		if err := ctx.Err(); err != nil {
 			return a.abort(out, err)
 		}
-		if err := a.addEntry(writer, a.writes[i].entry, a.writes[i].verb, a.writes[i].data); err != nil {
+		if err := a.addEntry(ctx, writer, &a.writes[i]); err != nil {
 			return a.abort(out, err)
 		}
 	}
@@ -589,20 +595,22 @@ func (a *archiver) resolve(operand string) (string, bool) {
 func (a *archiver) open(ctx context.Context, name string) (io.WriteCloser, *zip.Writer, error) {
 	out := name
 	if _, err := a.rt.FS.Lstat(a.rt.FsPath(name)); err == nil {
-		out, a.tmp = name+".tmp", name+".tmp"
+		out = name + ".tmp"
 	}
 	file, err := output.Create(a.rt, ctx, out)
 	if err != nil {
 		return nil, nil, a.writeError(out, err, 15)
 	}
+	a.created = out
 	return file, zipcore.NewWriter(file, a.opts.level), nil
 }
 
-// abort gives up on the archive being written, removing its temporary file.
+// abort gives up on the archive being written, removing the file this run
+// created: the temporary file of an update, or the new archive.
 func (a *archiver) abort(out io.WriteCloser, err error) error {
 	out.Close()
-	if a.tmp != "" {
-		a.rt.FS.Remove(a.rt.FsPath(a.tmp))
+	if a.created != "" {
+		a.rt.FS.Remove(a.rt.FsPath(a.created))
 	}
 	return err
 }
@@ -739,108 +747,6 @@ type entry struct {
 	symlink bool
 }
 
-// addEntry writes one file to the archive, reporting it with verb.
-func (a *archiver) addEntry(w *zip.Writer, e *entry, verb string, data []byte) error {
-	if e.fi.IsDir() {
-		a.changed = true
-		if a.opts.move {
-			a.moved = append(a.moved, e)
-		}
-		hdr := &zip.FileHeader{Name: e.name + "/", Method: zip.Store, Modified: e.fi.ModTime()}
-		hdr.SetMode(e.fi.Mode())
-		if _, err := w.CreateHeader(hdr); err != nil {
-			return a.writeError(a.archive, err, 14)
-		}
-		a.report(verb, e.name+"/", 0, 0)
-		return nil
-	}
-
-	method, payload := uint16(zip.Store), data
-	if !e.symlink && a.opts.level > 0 && len(data) > 0 {
-		deflated, err := deflate(data, a.opts.level)
-		if err != nil {
-			return a.writeError(a.archive, err, 14)
-		}
-		if len(deflated) < len(data) {
-			method, payload = zip.Deflate, deflated
-		}
-	}
-	hdr := &zip.FileHeader{
-		Name:               e.name,
-		Method:             method,
-		Modified:           e.fi.ModTime(),
-		CRC32:              crc32.ChecksumIEEE(data),
-		CompressedSize64:   uint64(len(payload)),
-		UncompressedSize64: uint64(len(data)),
-	}
-	hdr.SetMode(e.fi.Mode())
-	zipcore.DOSTime(hdr, e.fi.ModTime())
-	fw, err := w.CreateRaw(hdr)
-	if err != nil {
-		return a.writeError(a.archive, err, 14)
-	}
-	if _, err := fw.Write(payload); err != nil {
-		return a.writeError(a.archive, err, 14)
-	}
-	a.changed = true
-	if a.opts.move {
-		a.moved = append(a.moved, e)
-	}
-	a.size += uint64(len(data))
-	a.compressed += uint64(len(payload))
-	a.report(verb, e.name, len(data), len(payload))
-	return nil
-}
-
-// deflate compresses data at level.
-func deflate(data []byte, level int) ([]byte, error) {
-	var buf bytes.Buffer
-	w, err := flate.NewWriter(&buf, level)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := w.Write(data); err != nil {
-		w.Close()
-		return nil, err
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
-// read returns the contents of one gathered file, reporting whether it
-// could be read. The failure is warned about here: the entry is only
-// skipped.
-func (a *archiver) read(ctx context.Context, e *entry) ([]byte, bool) {
-	if e.symlink {
-		target, err := a.rt.FS.ReadLink(e.fsName)
-		if err != nil {
-			a.failed = true
-			a.warn("could not read the link %s", e.name)
-			return nil, false
-		}
-		return []byte(target), true
-	}
-	file, err := a.rt.FS.Open(e.fsName)
-	if err != nil {
-		a.failed = true
-		a.warn("could not open for reading: %s", e.name)
-		return nil, false
-	}
-	defer file.Close()
-	data, err := io.ReadAll(ctxio.NewReader(ctx, file))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, false
-		}
-		a.failed = true
-		a.warn("could not read: %s", e.name)
-		return nil, false
-	}
-	return data, true
-}
-
 // setComment asks for the archive comment on the standard input, ending at
 // a line holding only a period or at the end of the input. The old comment
 // is shown first.
@@ -886,8 +792,8 @@ func (a *archiver) finish(out io.WriteCloser) error {
 	if err := out.Close(); err != nil {
 		return a.writeError(a.archive, err, 14)
 	}
-	if a.tmp != "" {
-		if err := a.rt.FS.Rename(a.rt.FsPath(a.tmp), a.rt.FsPath(a.archive)); err != nil {
+	if a.created != a.archive {
+		if err := a.rt.FS.Rename(a.rt.FsPath(a.created), a.rt.FsPath(a.archive)); err != nil {
 			return a.writeError(a.archive, err, 18)
 		}
 	}

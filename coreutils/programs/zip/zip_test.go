@@ -5,10 +5,14 @@ import (
 	"bytes"
 	"compress/flate"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"testing"
@@ -56,6 +60,12 @@ type result struct {
 // wrote along with the file system it left behind.
 func run(t *testing.T, fsys fsx.MemoryFS, stdin io.Reader, args ...string) (result, fsx.MemoryFS) {
 	t.Helper()
+	return runBudget(t, payloadBudget, fsys, stdin, args...)
+}
+
+// runBudget is run with the payload budget lowered to budget.
+func runBudget(t *testing.T, budget int, fsys fsx.MemoryFS, stdin io.Reader, args ...string) (result, fsx.MemoryFS) {
+	t.Helper()
 
 	var stdout, stderr bytes.Buffer
 	rt := &coreutils.Runtime{
@@ -64,7 +74,7 @@ func run(t *testing.T, fsys fsx.MemoryFS, stdin io.Reader, args ...string) (resu
 		Stderr: &stderr,
 		FS:     fsys,
 	}
-	err := New(rt).Run(t.Context(), args...)
+	err := (&Prog{Runtime: rt, budget: budget}).Run(t.Context(), args...)
 	code, exit := 0, &coreutils.ExitError{}
 	if err != nil && !errors.As(err, &exit) {
 		t.Fatalf("Run() error = %v, want *coreutils.ExitError", err)
@@ -1028,4 +1038,217 @@ func TestZipUsage(t *testing.T) {
 			}
 		}
 	})
+}
+
+// reopen returns a file system whose Open hands out the second contents of
+// name from its second call on, simulating a file changed while zipping, and
+// calls cancel then, when set.
+type reopen struct {
+	fsx.MemoryFS
+	name   string
+	second []byte
+	opens  int
+	cancel context.CancelFunc
+}
+
+// Open implements fs.FS, swapping the contents of name after the first call.
+func (r *reopen) Open(name string) (fs.File, error) {
+	if name == r.name {
+		r.opens++
+		if r.opens == 2 {
+			r.MemoryFS[name].Data = r.second
+			if r.cancel != nil {
+				r.cancel()
+			}
+		}
+	}
+	return r.MemoryFS.Open(name)
+}
+
+func TestZipStreaming(t *testing.T) {
+	big := strings.Repeat("bravo charlie delta\n", 3000)
+	tests := []struct {
+		name   string
+		budget int
+		args   []string
+	}{
+		{"kept in memory", 8 << 20, []string{"a.zip", "a.txt", "b.txt"}},
+		{"read again", 0, []string{"a.zip", "a.txt", "b.txt"}},
+		{"stored and read again", 0, []string{"-0", "a.zip", "a.txt", "b.txt"}},
+		{"partly kept", 100, []string{"a.zip", "a.txt", "b.txt"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fsys := testFS()
+			fsys["b.txt"].Data = []byte(big)
+			res, fsys := runBudget(t, tt.budget, fsys, nil, tt.args...)
+			if res.exit != 0 {
+				t.Fatalf("exit = %d (%s)", res.exit, res.stderr)
+			}
+			zr := readArchive(t, fsys, "a.zip")
+			for name, want := range map[string]string{"a.txt": "alpha\n", "b.txt": big} {
+				if got := memberContent(t, zr, name); got != want {
+					t.Errorf("%s = %d bytes, want %d", name, len(got), len(want))
+				}
+			}
+		})
+	}
+
+	t.Run("the same archive whatever the budget", func(t *testing.T) {
+		archives := map[int][]byte{}
+		for _, budget := range []int{0, 8 << 20} {
+			fsys := testFS()
+			fsys["b.txt"].Data = []byte(big)
+			_, fsys = runBudget(t, budget, fsys, nil, "a.zip", "a.txt", "b.txt")
+			archives[budget] = fsys["a.zip"].Data
+		}
+		if !bytes.Equal(archives[0], archives[8<<20]) {
+			t.Error("the archive read again differs from the kept one")
+		}
+	})
+
+	t.Run("incompressible data is stored", func(t *testing.T) {
+		noise := make([]byte, 64<<10)
+		rnd := rand.New(rand.NewPCG(1, 2))
+		for i := range noise {
+			noise[i] = byte(rnd.Uint32())
+		}
+		fsys := fsx.MemoryFS{"n.bin": {Data: noise, Mode: 0o644, ModTime: mod}}
+		res, fsys := run(t, fsys, nil, "-9", "a.zip", "n.bin")
+		if res.exit != 0 {
+			t.Fatalf("exit = %d (%s)", res.exit, res.stderr)
+		}
+		zr := readArchive(t, fsys, "a.zip")
+		if got := zr.File[0].Method; got != zip.Store {
+			t.Errorf("method = %d, want %d", got, zip.Store)
+		}
+		if got := memberContent(t, zr, "n.bin"); got != string(noise) {
+			t.Error("n.bin: contents differ")
+		}
+	})
+
+	t.Run("a non-regular input is read once", func(t *testing.T) {
+		for _, args := range [][]string{{"a.zip", "p"}, {"-0", "a.zip", "p"}} {
+			fsys := &reopen{
+				MemoryFS: fsx.MemoryFS{"p": {Data: []byte(big), Mode: fs.ModeNamedPipe | 0o644, ModTime: mod}},
+				name:     "p",
+				second:   []byte("read again\n"),
+			}
+			var stdout, stderr bytes.Buffer
+			rt := &coreutils.Runtime{Stdout: &stdout, Stderr: &stderr, FS: fsys}
+			if err := (&Prog{Runtime: rt, budget: 0}).Run(t.Context(), args...); err != nil {
+				t.Fatalf("%v: Run() error = %v (%s)", args, err, stderr.String())
+			}
+			if fsys.opens != 1 {
+				t.Errorf("%v: opened %d times, want 1", args, fsys.opens)
+			}
+			zr := readArchive(t, fsys.MemoryFS, "a.zip")
+			if got := memberContent(t, zr, "p"); got != big {
+				t.Errorf("%v: p = %d bytes, want %d", args, len(got), len(big))
+			}
+		}
+	})
+
+	t.Run("a file changed between the reads fails", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			existing bool
+		}{
+			{"a new archive is removed", false},
+			{"an updated archive is kept", true},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				base := testFS()
+				if tt.existing {
+					_, base = run(t, base, nil, "a.zip", "a.txt")
+				}
+				var before []byte
+				if file, ok := base["a.zip"]; ok {
+					before = bytes.Clone(file.Data)
+				}
+				fsys := &reopen{MemoryFS: base, name: "b.txt", second: []byte("changed\n")}
+				var stdout, stderr bytes.Buffer
+				rt := &coreutils.Runtime{Stdout: &stdout, Stderr: &stderr, FS: fsys}
+				err := (&Prog{Runtime: rt, budget: 0}).Run(t.Context(), "a.zip", "b.txt")
+				if exit, ok := errors.AsType[*coreutils.ExitError](err); !ok || exit.Code != 18 {
+					t.Fatalf("Run() error = %v, want exit 18", err)
+				}
+				if want := "zip: b.txt: file changed while zipping\n"; stderr.String() != want {
+					t.Errorf("stderr = %q, want %q", stderr.String(), want)
+				}
+				file, ok := fsys.MemoryFS["a.zip"]
+				switch {
+				case !tt.existing && ok:
+					t.Error("a.zip: partial archive left behind")
+				case tt.existing && (!ok || !bytes.Equal(file.Data, before)):
+					t.Error("a.zip: changed, want the old archive kept")
+				}
+				if _, ok := fsys.MemoryFS["a.zip.tmp"]; ok {
+					t.Error("a.zip.tmp: left behind")
+				}
+			})
+		}
+	})
+
+	t.Run("a cancelled second read returns the context error alone", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		fsys := &reopen{MemoryFS: testFS(), name: "b.txt", second: []byte(big), cancel: cancel}
+		var stdout, stderr bytes.Buffer
+		rt := &coreutils.Runtime{Stdout: &stdout, Stderr: &stderr, FS: fsys}
+		err := (&Prog{Runtime: rt, budget: 0}).Run(ctx, "-q", "a.zip", "b.txt")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run() error = %v, want %v", err, context.Canceled)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("stderr = %q, want empty", stderr.String())
+		}
+	})
+}
+
+func TestZipGolden(t *testing.T) {
+	// The hashes come from the zip implementation before inputs were
+	// streamed, pinning the archive bytes it wrote whatever the budget.
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"default level", []string{"a.zip", "-r", "text.txt", "noise.bin", "empty.txt", "dir"}, "ba51b1cf8a181c0e38e960025b3cd9155d936d8089146db9db8dc839e4d827e6"},
+		{"stored", []string{"-0", "a.zip", "-r", "text.txt", "noise.bin", "empty.txt", "dir"}, "91d100b6abc714ceac53a23b7058f1bcc324f10ed92324b38b13fcace93c10e1"},
+		{"best", []string{"-9", "a.zip", "-r", "text.txt", "noise.bin", "empty.txt", "dir"}, "90596c78c98fb75be5dc7e719e8575cd6cac3e9c14450449f04c9420931a4d70"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			noise := make([]byte, 64<<10)
+			rnd := rand.New(rand.NewPCG(1, 2))
+			for i := range noise {
+				noise[i] = byte(rnd.Uint32())
+			}
+			words := []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"}
+			var text strings.Builder
+			for i := range 4000 {
+				text.WriteString(words[rnd.IntN(len(words))])
+				text.WriteByte(" \n"[min(i%12, 1)^1])
+			}
+			fsys := fsx.MemoryFS{
+				"text.txt":    {Data: []byte(text.String()), Mode: 0o644, ModTime: mod},
+				"noise.bin":   {Data: noise, Mode: 0o600, ModTime: mod},
+				"empty.txt":   {Data: []byte{}, Mode: 0o644, ModTime: mod},
+				"dir":         {Mode: fs.ModeDir | 0o755, ModTime: mod},
+				"dir/sub.txt": {Data: []byte("gamma\n"), Mode: 0o644, ModTime: mod},
+			}
+			for _, budget := range []int{0, payloadBudget} {
+				res, fsys := runBudget(t, budget, maps.Clone(fsys), nil, tt.args...)
+				if res.exit != 0 {
+					t.Fatalf("budget %d: exit = %d (%s)", budget, res.exit, res.stderr)
+				}
+				sum := sha256.Sum256(fsys["a.zip"].Data)
+				if got := hex.EncodeToString(sum[:]); got != tt.want {
+					t.Errorf("budget %d: sha256 = %s, want %s", budget, got, tt.want)
+				}
+			}
+		})
+	}
 }
