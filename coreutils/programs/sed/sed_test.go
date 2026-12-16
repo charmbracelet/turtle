@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1550,4 +1552,148 @@ func TestRunCRLF(t *testing.T) {
 		},
 	}
 	runCases(t, tests)
+}
+
+// snapshotReader gives one line per read, recording what the standard output
+// held when each read started.
+type snapshotReader struct {
+	lines []string
+	out   *bytes.Buffer
+	seen  []string
+}
+
+func (r *snapshotReader) Read(p []byte) (int, error) {
+	r.seen = append(r.seen, r.out.String())
+	if len(r.lines) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.lines[0])
+	r.lines = r.lines[1:]
+	return n, nil
+}
+
+func TestRunUnbufferedFlushesEachCycle(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{
+			name: "with -u the output of a cycle precedes the next read",
+			args: []string{"-u", "s/^/>/"},
+			want: []string{"", "", ">a\n", ">a\n>b\n"},
+		},
+		{
+			name: "without -u the output waits for the end",
+			args: []string{"s/^/>/"},
+			want: []string{"", "", "", ""},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := new(bytes.Buffer)
+			in := &snapshotReader{lines: []string{"a\n", "b\n", "c\n"}, out: out}
+			rt := &coreutils.Runtime{Stdin: in, Stdout: out, Stderr: new(bytes.Buffer), FS: fsx.MemoryFS{}}
+			if err := New(rt).Run(t.Context(), tt.args...); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if got := strings.Join(in.seen, "|"); got != strings.Join(tt.want, "|") {
+				t.Errorf("output at each read = %q, want %q", in.seen, tt.want)
+			}
+			if got := out.String(); got != ">a\n>b\n>c\n" {
+				t.Errorf("stdout = %q, want %q", got, ">a\n>b\n>c\n")
+			}
+		})
+	}
+}
+
+func TestRunBufferedFiles(t *testing.T) {
+	runCases(t, []testutil.Case{
+		{
+			Name:      "a w file holds every line written before q",
+			Stdin:     strings.NewReader("a\nb\nc\nd\n"),
+			Args:      []string{"w out\n3q"},
+			Want:      "a\nb\nc\n",
+			WantFiles: map[string]string{"out": "a\nb\nc\n"},
+		},
+		{
+			Name:      "a w file holds every line written before Q with a status",
+			Stdin:     strings.NewReader("a\nb\nc\n"),
+			Args:      []string{"-n", "w out\n2Q5"},
+			WantExit:  5,
+			WantFiles: map[string]string{"out": "a\nb\n"},
+		},
+		{
+			Name:      "an edited file and a w file are complete after q",
+			FS:        stringsFS(map[string]string{"f": "a\nb\nc\n"}),
+			Args:      []string{"-i", "s/^/>/w out\n2q", "f"},
+			WantFiles: map[string]string{"f": ">a\n>b\n", "out": ">a\n>b\n"},
+		},
+		{
+			Name:  "an r command reads what a w command wrote",
+			Stdin: strings.NewReader("a\nb\n"),
+			Args:  []string{"w out\n$r out"},
+			Want:  "a\nb\na\nb\n",
+		},
+		{
+			Name:  "w to the standard output keeps its order",
+			Stdin: strings.NewReader("a\nb\n"),
+			Args:  []string{"s/^/>/w /dev/stdout"},
+			Want:  ">a\n>a\n>b\n>b\n",
+		},
+	})
+}
+
+func TestRunWriteErrorOnFlush(t *testing.T) {
+	stderr := new(bytes.Buffer)
+	rt := &coreutils.Runtime{
+		Stdin:  strings.NewReader("a\nb\n"),
+		Stdout: testutil.ErrorWriter{},
+		Stderr: stderr,
+		FS:     fsx.MemoryFS{},
+	}
+	err := New(rt).Run(t.Context(), "p")
+	if code := testutil.ExitCode(t, err); code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if got, want := stderr.String(), "sed: write error: boom\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+}
+
+func TestRunSpacesGrowAcrossManyLines(t *testing.T) {
+	const n = 5000
+	lines := make([]string, n)
+	for i := range lines {
+		lines[i] = strconv.Itoa(i + 1)
+	}
+	input := strings.Join(lines, "\n") + "\n"
+	reversed := slices.Clone(lines)
+	slices.Reverse(reversed)
+	doubled := strings.ReplaceAll(input, "\n", "\n\n")
+
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"H accumulates the hold space", []string{"-n", "1h;1!H;${x;s/\\n/,/g;p;}"}, strings.Join(lines, ",") + "\n"},
+		{"N accumulates the pattern space", []string{":a;N;$!ba;s/\\n/,/g"}, strings.Join(lines, ",") + "\n"},
+		{"G and h reverse the lines", []string{"1!G;h;$!d"}, strings.Join(reversed, "\n") + "\n"},
+		{"G appends the empty hold space", []string{"G"}, doubled},
+		{"N, P and D slide over the lines", []string{"$!N;P;D"}, input},
+		{"x swaps the spaces back and forth", []string{"x;x;H;x;s/^\\n//;x;$!d;x"}, input},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := new(bytes.Buffer)
+			rt := &coreutils.Runtime{Stdin: strings.NewReader(input), Stdout: out, Stderr: new(bytes.Buffer), FS: fsx.MemoryFS{}}
+			if err := New(rt).Run(t.Context(), tt.args...); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if got := out.String(); got != tt.want {
+				t.Errorf("stdout differs: got %d bytes, want %d", len(got), len(tt.want))
+			}
+		})
+	}
 }

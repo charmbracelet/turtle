@@ -481,8 +481,11 @@
   `\cX`, `\dNNN`, `\oNNN` and `\xHH`) in the texts of `a`, `i` and `c`,
   in the replacement of `s` and in `y`, as GNU sed does. With `--posix`
   only `\n` stays an escape, the others being GNU extensions.
-* `-u` is accepted and does nothing, since the runtime writes each record
-  as soon as it is produced.
+* The input is read in blocks, with or without `-u`, so the input after a
+  `q` or `Q` isn't left for the next reader, as in `(sed 1q; cat) < file`,
+  where GNU leaves a regular file's offset just after the last line read,
+  and with `-u` reads pipes unbuffered too. `-u` flushes the output before
+  each read.
 * `--follow-symlinks` only works when the runtime file system reports
   symbolic links, as the OS one does, and it follows a link whatever
   directory its target is in, where GNU sed keeps to targets beside the

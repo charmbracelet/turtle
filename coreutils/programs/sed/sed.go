@@ -20,6 +20,7 @@ import (
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/textutil"
@@ -74,15 +75,19 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 
 	quiet := opts.quiet || strings.HasPrefix(script, "#n")
 	var res runResult
+	stdout := output.Stdout(p.Runtime, "sed")
 	if opts.inPlace {
 		if len(files) == 0 || slices.Contains(files, "-") {
 			stdopts.Errorf(p.Runtime, "sed", "-i may not be used with stdin")
 			stdopts.TryHelp(p.Runtime, "sed")
 			return &coreutils.ExitError{Code: 2}
 		}
-		res, err = p.runInPlace(ctx, script, opts, files, quiet)
+		res, err = p.runInPlace(ctx, script, opts, files, quiet, stdout)
 	} else {
-		res, err = p.run(ctx, cmds, files, opts, quiet, nil)
+		res, err = p.run(ctx, cmds, files, opts, quiet, stdout)
+	}
+	if ferr := stdout.Flush(); ferr != nil && err == nil {
+		err = writeError(ferr)
 	}
 	if err != nil {
 		if ctx.Err() != nil {

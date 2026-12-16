@@ -2,6 +2,7 @@ package sed
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -81,7 +82,7 @@ type source struct {
 	name     string
 	readName string
 
-	buf     string
+	buf     []byte
 	bufName string
 	has     bool
 	bufTerm bool
@@ -106,10 +107,10 @@ func (p *Prog) newSource(ctx context.Context, res *runResult, files []string, o 
 // error hit by the lookahead fetch of the previous call keeps the record
 // read before it: the record is returned, and the error follows it on the
 // next fetch.
-func (s *source) next() (line, name string, last, hasTerm bool, err error) {
+func (s *source) next() (line []byte, name string, last, hasTerm bool, err error) {
 	line, hasTerm, err = s.fetch()
 	if err != nil {
-		return "", "", false, false, err
+		return nil, "", false, false, err
 	}
 	name = s.readName
 	peek, peekTerm, perr := s.fetch()
@@ -128,21 +129,21 @@ func (s *source) next() (line, name string, last, hasTerm bool, err error) {
 // fetch returns the next record of input and whether it had a terminating
 // separator, taking the lookahead record first and moving to the next input
 // file when the current one ends.
-func (s *source) fetch() (string, bool, error) {
+func (s *source) fetch() ([]byte, bool, error) {
 	if s.err != nil {
-		return "", false, s.err // the stashed lookahead error is due
+		return nil, false, s.err // the stashed lookahead error is due
 	}
 	if s.has {
 		s.has = false
 		line, term, name := s.buf, s.bufTerm, s.bufName
-		s.buf, s.bufTerm, s.bufName = "", false, ""
+		s.buf, s.bufTerm, s.bufName = nil, false, ""
 		s.readName = name
 		return line, term, nil
 	}
 	for {
 		if s.r == nil {
 			if s.idx >= len(s.paths) {
-				return "", false, io.EOF
+				return nil, false, io.EOF
 			}
 			name := s.paths[s.idx]
 			s.idx++
@@ -160,15 +161,15 @@ func (s *source) fetch() (string, bool, error) {
 		switch err {
 		case nil:
 			s.readName = s.name
-			return textutil.TrimEOLCR(string(line[:len(line)-1]), s.sep), true, nil
+			return textutil.TrimEOLCR(line[:len(line)-1], s.sep), true, nil
 		case io.EOF:
 			if len(line) > 0 {
 				s.readName = s.name
-				return string(line), false, nil // the file ends without one
+				return line, false, nil // the file ends without one
 			}
 			s.close()
 		default:
-			return "", false, fmt.Errorf("read error: %v", err)
+			return nil, false, fmt.Errorf("read error: %v", err)
 		}
 	}
 }
@@ -202,36 +203,49 @@ func (s *source) close() {
 	s.name = ""
 }
 
-// run executes the script against the input, writing the output to out, or
-// the standard output when it's nil. With -s every file runs as its own
-// stream, restarting the line numbers, the ranges and the hold space.
-func (p *Prog) run(ctx context.Context, cmds []*command, files []string, o *options, quiet bool, out io.Writer) (runResult, error) {
-	of, err := p.openOutFiles(ctx, cmds)
+// bufWriter is a buffered output of the script.
+type bufWriter interface {
+	io.Writer
+	io.StringWriter
+	Flush() error
+}
+
+func writeError(err error) error {
+	return fmt.Errorf("write error: %v", err)
+}
+
+// run executes the script against the input, writing the output to stdout.
+// With -s every file runs as its own stream, restarting the line numbers,
+// the ranges and the hold space.
+func (p *Prog) run(ctx context.Context, cmds []*command, files []string, o *options, quiet bool, stdout *output.Writer) (res runResult, err error) {
+	of, err := p.openOutFiles(ctx, cmds, stdout)
 	if err != nil {
 		return runResult{}, err
 	}
-	defer of.close()
-	return p.runFiles(ctx, of, cmds, files, o, quiet, out)
+	defer func() {
+		if cerr := of.close(); err == nil {
+			err = cerr
+		}
+	}()
+	return p.runFiles(ctx, of, cmds, files, o, quiet, stdout)
 }
 
 // runFiles is run for the files of the script already opened in of. A quit
 // ends the run before the next file.
-func (p *Prog) runFiles(ctx context.Context, of *outFiles, cmds []*command, files []string, o *options, quiet bool, out io.Writer) (runResult, error) {
-	if out == nil {
-		out = p.Stdout
-	}
+func (p *Prog) runFiles(ctx context.Context, of *outFiles, cmds []*command, files []string, o *options, quiet bool, out bufWriter) (runResult, error) {
 	res := &runResult{}
 	r := &runner{
-		p:       p,
-		ctx:     ctx,
-		cmds:    cmds,
-		res:     res,
-		quiet:   quiet,
-		posix:   o.posix,
-		out:     out,
-		sep:     "\n",
-		lWidth:  o.lineLength,
-		writers: of.writers,
+		p:          p,
+		ctx:        ctx,
+		cmds:       cmds,
+		res:        res,
+		quiet:      quiet,
+		posix:      o.posix,
+		unbuffered: o.unbuffered,
+		out:        out,
+		sep:        "\n",
+		lWidth:     o.lineLength,
+		of:         of,
 	}
 	if o.nullData {
 		r.sep = "\x00"
@@ -272,17 +286,20 @@ func (p *Prog) runFiles(ctx context.Context, of *outFiles, cmds []*command, file
 // branches start over for every one of them, as they do for GNU sed, which
 // handles each file like a separate invocation. The files written by the
 // script are opened once for all of them.
-func (p *Prog) runInPlace(ctx context.Context, script string, o *options, files []string, quiet bool) (runResult, error) {
-	var res runResult
+func (p *Prog) runInPlace(ctx context.Context, script string, o *options, files []string, quiet bool, stdout *output.Writer) (res runResult, err error) {
 	cmds, err := parseScript(script, o) // validated above, so it can't fail
 	if err != nil {
 		return res, err
 	}
-	of, err := p.openOutFiles(ctx, cmds)
+	of, err := p.openOutFiles(ctx, cmds, stdout)
 	if err != nil {
 		return res, err
 	}
-	defer of.close()
+	defer func() {
+		if cerr := of.close(); err == nil {
+			err = cerr
+		}
+	}()
 	var firstErr error
 	for _, name := range files {
 		cmds, err = parseScript(script, o)
@@ -325,7 +342,11 @@ func (p *Prog) editInPlace(ctx context.Context, of *outFiles, cmds []*command, n
 	if err != nil {
 		return runResult{}, err
 	}
-	res, err := p.runFiles(ctx, of, cmds, []string{name}, o, quiet, tmp)
+	buf := bufio.NewWriterSize(tmp, 64*1024)
+	res, err := p.runFiles(ctx, of, cmds, []string{name}, o, quiet, buf)
+	if ferr := buf.Flush(); ferr != nil && err == nil {
+		err = writeError(ferr)
+	}
 	tmp.Close()
 	if err != nil || res.openFailed {
 		p.FS.Remove(tmpPath) // the original stays as it was
@@ -418,12 +439,14 @@ type runner struct {
 	res         *runResult
 	quiet       bool
 	posix       bool
-	out         io.Writer
+	unbuffered  bool
+	out         bufWriter
 	src         *source
 	sep         string // the record separator, a NUL with -z
 	lWidth      int
-	pattern     string
-	hold        string
+	pattern     []byte // pattern, hold and scratch never share a backing array
+	hold        []byte
+	scratch     []byte // the next pattern space, built by s and y
 	lineNum     int
 	atLast      bool
 	hasTerm     bool
@@ -431,7 +454,7 @@ type runner struct {
 	substituted bool
 	quitting    bool
 	pending     []pendingOut
-	writers     map[string]io.Writer
+	of          *outFiles
 	closers     []io.Closer
 	rfiles      map[*command]*rfile
 	curFile     string
@@ -441,37 +464,51 @@ type runner struct {
 // of the script would: the line numbers, the ranges and the hold space all
 // start over.
 func (r *runner) resetFile() {
-	r.lineNum, r.atLast, r.substituted, r.hold = 0, false, false, ""
+	r.lineNum, r.atLast, r.substituted, r.hold = 0, false, false, r.hold[:0]
 	for _, c := range r.cmds {
 		c.inRange = false
 	}
 }
 
 // readLine fetches the next record of input, writing the text and files
-// scheduled by the a, r and R commands before the attempt.
-func (r *runner) readLine() (string, string, bool, bool, error) {
+// scheduled by the a, r and R commands before the attempt. With -u, the
+// output is flushed before waiting for more input.
+func (r *runner) readLine() ([]byte, string, bool, bool, error) {
 	if err := r.flushPending(); err != nil {
-		return "", "", false, false, err
+		return nil, "", false, false, err
+	}
+	if r.unbuffered {
+		if err := r.out.Flush(); err != nil {
+			return nil, "", false, false, writeError(err)
+		}
+		if err := r.of.flush(); err != nil {
+			return nil, "", false, false, err
+		}
 	}
 	return r.src.next()
 }
 
-// lineOut appends the separator a record had in the input, so that one which
-// ends the input without it keeps that.
-func (r *runner) lineOut(line string) string {
-	if r.hasTerm {
-		return line + r.sep
-	}
-	return line
-}
-
 // writeLine writes a record to the output, leaving off the separator it
 // lacked in the input. The separator is written before any later output.
-func (r *runner) writeLine(line string) error {
-	if err := r.write(r.lineOut(line)); err != nil {
+func (r *runner) writeLine(line []byte) error {
+	return r.writeRecord(line, r.hasTerm)
+}
+
+// writeRecord writes a record to the output, followed by the separator when
+// term is set, or else before any later output.
+func (r *runner) writeRecord(line []byte, term bool) error {
+	if err := r.write(""); err != nil {
 		return err
 	}
-	r.missingNL = !r.hasTerm
+	if _, err := r.out.Write(line); err != nil {
+		return writeError(err)
+	}
+	if term {
+		if _, err := r.out.WriteString(r.sep); err != nil {
+			return writeError(err)
+		}
+	}
+	r.missingNL = !term
 	return nil
 }
 
@@ -576,30 +613,30 @@ func (r *runner) exec() (ctrl, error) {
 					return ctrlEnd, err
 				}
 			}
-			r.pattern = ""
+			r.pattern = r.pattern[:0]
 			return ctrlNext, nil
 		case 'd':
-			r.pattern = ""
+			r.pattern = r.pattern[:0]
 			return ctrlNext, nil
 		case 'D':
-			if idx := strings.IndexByte(r.pattern, r.sep[0]); idx >= 0 {
+			if idx := bytes.IndexByte(r.pattern, r.sep[0]); idx >= 0 {
 				r.pattern = r.pattern[idx+1:]
 				return ctrlSkip, nil
 			}
-			r.pattern = ""
+			r.pattern = r.pattern[:0]
 			return ctrlNext, nil
 		case 'F':
 			if err := r.write(r.curFile + r.sep); err != nil {
 				return ctrlEnd, err
 			}
 		case 'g':
-			r.pattern = r.hold
+			r.pattern = append(r.pattern[:0], r.hold...)
 		case 'G':
-			r.pattern += r.sep + r.hold
+			r.pattern = append(append(r.pattern, r.sep...), r.hold...)
 		case 'h':
-			r.hold = r.pattern
+			r.hold = append(r.hold[:0], r.pattern...)
 		case 'H':
-			r.hold += r.sep + r.pattern
+			r.hold = append(append(r.hold, r.sep...), r.pattern...)
 		case 'i':
 			// With a range, the text goes out once, before its first line.
 			if c.a2 == nil || c.neg || c.rangeStart {
@@ -612,7 +649,7 @@ func (r *runner) exec() (ctrl, error) {
 			if width < 0 {
 				width = r.lWidth
 			}
-			if err := r.write(formatL(r.pattern, width)); err != nil {
+			if err := r.write(formatL(string(r.pattern), width)); err != nil {
 				return ctrlEnd, err
 			}
 		case 'n':
@@ -644,19 +681,15 @@ func (r *runner) exec() (ctrl, error) {
 			case err != nil:
 				return ctrlEnd, err
 			}
-			r.pattern += r.sep + line
+			r.pattern = append(append(r.pattern, r.sep...), line...)
 			r.lineNum, r.atLast, r.hasTerm, r.substituted = r.lineNum+1, last, hasTerm, false
 		case 'p':
 			if err := r.writeLine(r.pattern); err != nil {
 				return ctrlEnd, err
 			}
 		case 'P':
-			line, _, cut := strings.Cut(r.pattern, r.sep)
-			if cut {
-				if err := r.write(line + r.sep); err != nil {
-					return ctrlEnd, err
-				}
-			} else if err := r.writeLine(line); err != nil {
+			line, _, cut := bytes.Cut(r.pattern, []byte(r.sep))
+			if err := r.writeRecord(line, cut || r.hasTerm); err != nil {
 				return ctrlEnd, err
 			}
 		case 'q':
@@ -673,7 +706,11 @@ func (r *runner) exec() (ctrl, error) {
 				r.pending = append(r.pending, pendingOut{kind: 'r', file: c.file})
 			}
 		case 'R':
-			if line, ok := r.nextFileLine(c); ok {
+			line, ok, err := r.nextFileLine(c)
+			if err != nil {
+				return ctrlEnd, err
+			}
+			if ok {
 				r.pending = append(r.pending, pendingOut{kind: 'R', text: line})
 			}
 		case 's':
@@ -695,19 +732,21 @@ func (r *runner) exec() (ctrl, error) {
 				next = c.jump
 			}
 		case 'w':
-			if err := r.writeTo(c.file, r.lineOut(r.pattern)); err != nil {
+			if err := r.writeTo(c.file, r.pattern, r.hasTerm); err != nil {
 				return ctrlEnd, err
 			}
 		case 'W':
-			if err := r.writeTo(c.file, r.firstLine()); err != nil {
+			line, _, cut := bytes.Cut(r.pattern, []byte(r.sep))
+			if err := r.writeTo(c.file, line, cut || r.hasTerm); err != nil {
 				return ctrlEnd, err
 			}
 		case 'x':
 			r.pattern, r.hold = r.hold, r.pattern
 		case 'y':
-			r.pattern = transliterate(c.translit, r.pattern)
+			r.scratch = transliterate(r.scratch[:0], c.translit, r.pattern)
+			r.pattern, r.scratch = r.scratch, r.pattern
 		case 'z':
-			r.pattern = ""
+			r.pattern = r.pattern[:0]
 		}
 		i = next
 	}
@@ -719,16 +758,6 @@ func (r *runner) setExit(c *command) {
 	if c.exit != 0 {
 		r.res.exit = c.exit
 	}
-}
-
-// firstLine renders the first record of the pattern space, as the W command
-// writes it.
-func (r *runner) firstLine() string {
-	line, _, cut := strings.Cut(r.pattern, r.sep)
-	if cut {
-		return line + r.sep
-	}
-	return r.lineOut(line)
 }
 
 // selected reports whether the addresses of a command select the pattern
@@ -782,7 +811,7 @@ func (r *runner) matches(a *address) bool {
 	case a.last:
 		return r.atLast
 	case a.re != nil:
-		return a.re.MatchString(r.pattern)
+		return a.re.Match(r.pattern)
 	case a.zero:
 		return r.lineNum == 1 // the 0 address starts a range at the first line
 	case a.step > 0:
@@ -800,7 +829,7 @@ func (r *runner) matchesEnd(c *command) bool {
 	case a.last:
 		return r.atLast
 	case a.re != nil:
-		return a.re.MatchString(r.pattern)
+		return a.re.Match(r.pattern)
 	case a.rel > 0 || a.mod > 0:
 		return r.lineNum >= c.endLine
 	default:
@@ -810,7 +839,7 @@ func (r *runner) matchesEnd(c *command) bool {
 
 // substitute applies an s command to the pattern space.
 func (r *runner) substitute(s *subst) error {
-	matches := s.re.FindAllSubmatchIndex([]byte(r.pattern), -1)
+	matches := s.re.FindAllSubmatchIndex(r.pattern, -1)
 	if len(matches) == 0 {
 		return nil
 	}
@@ -830,15 +859,15 @@ func (r *runner) substitute(s *subst) error {
 		use = matches[:1]
 	}
 
-	var b strings.Builder
+	b := r.scratch[:0]
 	pos := 0
 	for _, m := range use {
-		b.WriteString(r.pattern[pos:m[0]])
-		expand(&b, s.tmpl, r.pattern, m)
+		b = append(b, r.pattern[pos:m[0]]...)
+		b = expand(b, s.tmpl, r.pattern, m)
 		pos = m[1]
 	}
-	b.WriteString(r.pattern[pos:])
-	r.pattern = b.String()
+	b = append(b, r.pattern[pos:]...)
+	r.pattern, r.scratch = b, r.pattern
 	r.substituted = true
 
 	if s.print {
@@ -847,15 +876,15 @@ func (r *runner) substitute(s *subst) error {
 		}
 	}
 	if s.file != "" {
-		if err := r.writeTo(s.file, r.lineOut(r.pattern)); err != nil {
+		if err := r.writeTo(s.file, r.pattern, r.hasTerm); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// expand writes the replacement of a substitution for the match m.
-func expand(b *strings.Builder, tmpl []replItem, line string, m []int) {
+// expand appends the replacement of a substitution for the match m to b.
+func expand(b []byte, tmpl []replItem, line []byte, m []int) []byte {
 	var c caser
 	for _, item := range tmpl {
 		switch {
@@ -863,14 +892,15 @@ func expand(b *strings.Builder, tmpl []replItem, line string, m []int) {
 			c.set(item.caseOp)
 		case item.group >= 0:
 			if lo := 2 * item.group; lo+1 < len(m) && m[lo] >= 0 {
-				c.write(b, line[m[lo]:m[lo+1]])
+				b = caseAppend(&c, b, line[m[lo]:m[lo+1]])
 			}
 		case item.group == -1:
-			c.write(b, line[m[0]:m[1]])
+			b = caseAppend(&c, b, line[m[0]:m[1]])
 		default:
-			c.write(b, item.literal)
+			b = caseAppend(&c, b, item.literal)
 		}
 	}
+	return b
 }
 
 // caser applies the \u \l \U \L \E escapes of a replacement to the text the
@@ -894,10 +924,15 @@ func (c *caser) set(op byte) {
 	}
 }
 
-func (c *caser) write(b *strings.Builder, s string) {
-	if s == "" {
-		return
+// caseAppend appends text to b, converted by the escapes of c.
+func caseAppend[T string | []byte](c *caser, b []byte, text T) []byte {
+	if len(text) == 0 {
+		return b
 	}
+	if !c.upper && !c.lower && !c.nextUpper && !c.nextLower {
+		return append(b, text...)
+	}
+	s := string(text)
 	// The \u and \l escapes take the next character after the running
 	// conversion, which then goes on with the rest of the text.
 	switch {
@@ -916,7 +951,7 @@ func (c *caser) write(b *strings.Builder, s string) {
 		c.nextUpper, c.nextLower = false, false
 		s = string(r) + s[size:]
 	}
-	b.WriteString(s)
+	return append(b, s...)
 }
 
 // flushPending writes the text and files scheduled by the a, r and R
@@ -946,6 +981,9 @@ func (r *runner) flushPending() error {
 // that is missing or can't be read is treated as an empty one, causing no
 // error condition.
 func (r *runner) writeReader(name string) error {
+	if err := r.of.flush(); err != nil {
+		return err // the file may be one the script writes
+	}
 	if name == devStdin {
 		if r.p.Stdin == nil {
 			return nil
@@ -974,7 +1012,10 @@ func (r *runner) writeReader(name string) error {
 // nextFileLine reads the next line of the file of an R command, keeping the
 // reading state of every one of them. A file which is missing or exhausted
 // has no line left to give.
-func (r *runner) nextFileLine(c *command) (string, bool) {
+func (r *runner) nextFileLine(c *command) (string, bool, error) {
+	if err := r.of.flush(); err != nil {
+		return "", false, err // the file may be one the script writes
+	}
 	state := r.rfiles[c]
 	if state == nil {
 		if r.rfiles == nil {
@@ -984,17 +1025,17 @@ func (r *runner) nextFileLine(c *command) (string, bool) {
 		r.rfiles[c] = state
 	}
 	if state.done {
-		return "", false
+		return "", false, nil
 	}
 	line, _ := state.rd.ReadString('\n')
 	if line == "" {
 		state.done = true // at the end of the file, or reading it failed
-		return "", false
+		return "", false, nil
 	}
 	if text, ok := strings.CutSuffix(line, "\n"); ok {
-		return textutil.TrimEOLCR(text, '\n') + "\n", true
+		return textutil.TrimEOLCR(text, '\n') + "\n", true, nil
 	}
-	return line, true
+	return line, true, nil
 }
 
 // openFileLine opens the file an R command reads its lines from, with the
@@ -1022,12 +1063,19 @@ func (r *runner) openFileLine(name string) *rfile {
 // the whole program, however many input files the script runs over.
 type outFiles struct {
 	writers map[string]io.Writer
-	closers []io.Closer
+	files   []outFile
+}
+
+// outFile is a file the script writes, buffered.
+type outFile struct {
+	buf *bufio.Writer
+	f   io.Closer
 }
 
 // openOutFiles creates the files the cmds write to. The names of the standard
-// streams write to the streams of the runtime instead.
-func (p *Prog) openOutFiles(ctx context.Context, cmds []*command) (*outFiles, error) {
+// streams write to the streams of the runtime instead; the standard output is
+// flushed by the run alone.
+func (p *Prog) openOutFiles(ctx context.Context, cmds []*command, stdout *output.Writer) (*outFiles, error) {
 	of := &outFiles{writers: map[string]io.Writer{}}
 	for _, c := range cmds {
 		var names []string
@@ -1046,7 +1094,7 @@ func (p *Prog) openOutFiles(ctx context.Context, cmds []*command) (*outFiles, er
 			}
 			switch name {
 			case devStdout:
-				of.writers[name] = p.Stdout
+				of.writers[name] = stdout
 				continue
 			case devStderr:
 				of.writers[name] = p.Stderr
@@ -1058,18 +1106,34 @@ func (p *Prog) openOutFiles(ctx context.Context, cmds []*command) (*outFiles, er
 				of.close()
 				return nil, fmt.Errorf("can't create %s: %v", name, patherr.Unwrap(err))
 			}
-			of.writers[name] = f
-			of.closers = append(of.closers, f)
+			buf := bufio.NewWriter(f)
+			of.writers[name] = buf
+			of.files = append(of.files, outFile{buf: buf, f: f})
 		}
 	}
 	return of, nil
 }
 
-func (of *outFiles) close() {
-	for _, c := range of.closers {
-		c.Close()
+// flush writes out what the script wrote to the files, reporting the first
+// failure.
+func (of *outFiles) flush() error {
+	var first error
+	for _, f := range of.files {
+		if err := f.buf.Flush(); err != nil && first == nil {
+			first = writeError(err)
+		}
 	}
-	of.closers = nil
+	return first
+}
+
+// close flushes and closes the files, reporting the first flush failure.
+func (of *outFiles) close() error {
+	err := of.flush()
+	for _, f := range of.files {
+		f.f.Close()
+	}
+	of.files = nil
+	return err
 }
 
 func (r *runner) closeFiles() {
@@ -1079,14 +1143,20 @@ func (r *runner) closeFiles() {
 	r.closers = nil
 }
 
-// writeTo appends a line to a file written by the script.
-func (r *runner) writeTo(name string, s string) error {
-	w, ok := r.writers[name]
+// writeTo appends a line to a file written by the script, followed by the
+// separator when term is set.
+func (r *runner) writeTo(name string, line []byte, term bool) error {
+	w, ok := r.of.writers[name]
 	if !ok {
 		return fmt.Errorf("can't write to %s", name)
 	}
-	if _, err := io.WriteString(w, s); err != nil {
-		return fmt.Errorf("write error: %v", err)
+	if _, err := w.Write(line); err != nil {
+		return writeError(err)
+	}
+	if term {
+		if _, err := io.WriteString(w, r.sep); err != nil {
+			return writeError(err)
+		}
 	}
 	return nil
 }
@@ -1095,11 +1165,13 @@ func (r *runner) writeTo(name string, s string) error {
 // record when it was written without its separator.
 func (r *runner) write(s string) error {
 	if r.missingNL {
-		s = r.sep + s
 		r.missingNL = false
+		if _, err := r.out.WriteString(r.sep); err != nil {
+			return writeError(err)
+		}
 	}
-	if _, err := io.WriteString(r.out, s); err != nil {
-		return fmt.Errorf("write error: %v", err)
+	if _, err := r.out.WriteString(s); err != nil {
+		return writeError(err)
 	}
 	return nil
 }
@@ -1160,15 +1232,14 @@ var escapeSeq = map[byte]string{
 }
 
 // transliterate replaces the characters of a y command found in s by their
-// counterparts, keeping the ones that aren't in its string1.
-func transliterate(m map[rune]rune, s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
+// counterparts, keeping the ones that aren't in its string1, and appends the
+// result to b.
+func transliterate(b []byte, m map[rune]rune, s []byte) []byte {
+	for _, r := range string(s) {
 		if to, ok := m[r]; ok {
 			r = to
 		}
-		b.WriteRune(r)
+		b = utf8.AppendRune(b, r)
 	}
-	return b.String()
+	return b
 }
