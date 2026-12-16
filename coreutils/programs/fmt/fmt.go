@@ -10,15 +10,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"strings"
 	"unicode/utf8"
 
 	"charm.land/turtle/coreutils"
-	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
-	"charm.land/turtle/coreutils/internal/numparse"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/textutil"
@@ -44,7 +41,8 @@ func New(rt *coreutils.Runtime) coreutils.Program {
 // input and re-introduced in the spacing on output, and, unless -u is given,
 // the spacing between words of the same line is preserved. Filled lines
 // always end with a newline; a line passed through by -p keeps its own
-// ending.
+// ending. As in fmt.c, a paragraph past 1000 words or 5000 bytes is
+// written in pieces, so memory stays bounded.
 //
 // Reading is interrupted when ctx is done, and the context error is
 // returned. Processing and emitting a paragraph check ctx as well.
@@ -57,34 +55,30 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		return p.optionError(err)
 	}
 
-	ok := true
+	out := output.Stdout(p.Runtime, "fmt")
+	var status error
 	for _, in := range input.List(operands) {
 		if err := ctx.Err(); err != nil {
-			return err
+			return out.Finish(1, err)
 		}
 		if !in.Stdin && in.Name == "" {
-			stdopts.Errorf(p.Runtime, "fmt", "invalid zero-length file name")
-			ok = false
+			out.Errorf("invalid zero-length file name")
+			status = &coreutils.ExitError{Code: 1}
 			continue
 		}
-		if err := p.fillFile(ctx, in, opts); err != nil {
-			var writeErr *writeError
+		if err := p.fillFile(ctx, in, out, opts); err != nil {
 			switch {
-			case errors.As(err, &writeErr):
-				stdopts.Errorf(p.Runtime, "fmt", "write error: %v", writeErr.err)
-				return &coreutils.ExitError{Code: 1, Err: writeErr.err}
+			case errors.As(err, new(*output.WriteError)):
+				return out.Finish(1, err)
 			case ctx.Err() != nil:
-				return ctx.Err()
+				return out.Finish(1, ctx.Err())
 			default:
-				stdopts.Errorf(p.Runtime, "fmt", "%s: %v", in.Label(), patherr.Unwrap(err))
-				ok = false
+				out.Errorf("%s: %v", in.Label(), patherr.Unwrap(err))
+				status = &coreutils.ExitError{Code: 1}
 			}
 		}
 	}
-	if !ok {
-		return &coreutils.ExitError{Code: 1}
-	}
-	return nil
+	return out.Finish(1, status)
 }
 
 // optionError reports a parse failure with GNU's wording and status: the
@@ -108,14 +102,14 @@ func (p *Prog) optionError(err error) error {
 }
 
 func (p *Prog) fillFile(
-	ctx context.Context, in input.Input, opts options,
+	ctx context.Context, in input.Input, out *output.Writer, opts options,
 ) error {
 	r, err := input.Open(p.Runtime, ctx, in)
 	if err != nil {
 		return err
 	}
 
-	f := &filler{ctx: ctx, opts: opts, out: p.Stdout}
+	f := &filler{ctx: ctx, opts: opts, out: out}
 	nl := []byte{'\n'}
 	err = textutil.Each(ctx, r, '\n', func(rec []byte) error {
 		if bytes.IndexByte(rec, '\t') >= 0 {
@@ -138,7 +132,7 @@ func (p *Prog) fillFile(
 type filler struct {
 	ctx          context.Context
 	opts         options
-	out          io.Writer
+	out          *output.Writer
 	tabs         bool
 	prefixIndent int
 	active       bool
@@ -149,6 +143,10 @@ type filler struct {
 	body         string
 	other        int
 	words        []word
+	wordBytes    int    // the bytes of the words' text
+	seam         int    // the length of the last line a cap flush wrote
+	buf          []byte // the line being written
+	best         []best
 }
 
 // word is one word of a paragraph, with the flags and the following space
@@ -182,15 +180,13 @@ func (f *filler) line(rec []byte, terminated bool) error {
 		case f.opts.prefixSet && f.opts.prefix == "" && len(ws) >= f.opts.prefixLead:
 			// copy_rest rebuilds the blanks through put_space, which
 			// reaches the lead clamp and closes the line.
-			var b strings.Builder
 			col := 0
-			f.putSpaces(&b, &col, f.opts.prefixLead)
-			b.WriteByte('\n')
-			return f.emit(b.String())
+			b := f.putSpaces(f.buf[:0], &col, f.opts.prefixLead)
+			return f.emitLine(append(b, '\n'))
 		case f.opts.prefixSet && !terminated:
 			return nil
 		default:
-			return f.emit("\n")
+			return f.emitLine(append(f.buf[:0], '\n'))
 		}
 	}
 	head := ws
@@ -213,7 +209,7 @@ func (f *filler) line(rec []byte, terminated bool) error {
 			if err := f.flush(); err != nil {
 				return err
 			}
-			return f.emit(head + "\n")
+			return f.emitLine(append(append(f.buf[:0], head...), '\n'))
 		}
 		head += rest[:n]
 		rest = rest[n:]
@@ -229,12 +225,10 @@ func (f *filler) line(rec []byte, terminated bool) error {
 			}
 			f.start(ws, head)
 		}
-		f.addWords(rest)
-		return nil
+		return f.addWords(rest, runeLen(head))
 	}
 	f.start(ws, head)
-	f.addWords(rest)
-	return nil
+	return f.addWords(rest, runeLen(head))
 }
 
 // copyRest writes a line that failed the prefix, as copy_rest does: the
@@ -250,19 +244,18 @@ func (f *filler) copyRest(rec string, wsCol, matched int, blankTail, nl bool) er
 	if o.prefixSet && o.prefix == "" && o.prefixLead < wsCol {
 		next = o.prefixLead
 	}
-	var b strings.Builder
 	col := 0
-	f.putSpaces(&b, &col, next)
-	b.WriteString(o.prefix[:matched])
+	b := f.putSpaces(f.buf[:0], &col, next)
+	b = append(b, o.prefix[:matched]...)
 	col += matched
 	if !blankTail {
-		f.putSpaces(&b, &col, wsCol+matched-col)
-		b.WriteString(rec[wsBytes+matched:])
+		b = f.putSpaces(b, &col, wsCol+matched-col)
+		b = append(b, rec[wsBytes+matched:]...)
 	}
 	if nl {
-		b.WriteByte('\n')
+		b = append(b, '\n')
 	}
-	return f.emit(b.String())
+	return f.emitLine(b)
 }
 
 func commonPrefix(s, p string) int {
@@ -309,6 +302,7 @@ func (f *filler) start(ws, head string) {
 	}
 	f.head = head
 	f.body = head
+	f.seam = 0
 }
 
 // takeSecond attaches the second line of a crown or tagged paragraph, the
@@ -336,7 +330,11 @@ func (f *filler) takeSecond(ws, head string) error {
 	return nil
 }
 
-func (f *filler) addWords(body string) {
+// addWords adds the words of a line, whose head ends at column headCol, to
+// the paragraph. Like fmt.c, which holds a paragraph in buffers of
+// maxWords words and maxChars bytes, part of a paragraph that fills them
+// is written right away.
+func (f *filler) addWords(body string, headCol int) error {
 	i := 0
 	for i < len(body) {
 		for i < len(body) && body[i] == ' ' {
@@ -353,14 +351,18 @@ func (f *filler) addWords(body string) {
 		for end < len(body) && body[end] == ' ' {
 			end++
 		}
+		text, err := f.makeRoom(body[start:i], headCol+runeLen(body[:start]))
+		if err != nil {
+			return err
+		}
 		eol := end == len(body)
 		w := word{
-			text:   body[start:i],
-			chars:  utf8.RuneCountInString(body[start:i]),
+			text:   text,
+			chars:  utf8.RuneCountInString(text),
 			space:  end - i,
-			period: endsPeriod(body[start:i]),
-			punct:  endsPunct(body[start:i]),
-			paren:  startsParen(body[start:i]),
+			period: endsPeriod(text),
+			punct:  endsPunct(text),
+			paren:  startsParen(text),
 		}
 		w.final = w.period && (eol || w.space > 1)
 		if eol || f.opts.uniform {
@@ -369,9 +371,43 @@ func (f *filler) addWords(body string) {
 				w.space = 2
 			}
 		}
-		f.words = append(f.words, w)
+		if err := f.addWord(w, headCol+runeLen(body[:end])); err != nil {
+			return err
+		}
 		i = end
 	}
+	return nil
+}
+
+// makeRoom makes room in the buffers for text, read up to the input column
+// col, returning what is left of it to add. fmt.c fills the buffer up with
+// the start of a word that doesn't fit first, writing that start out as it
+// is when it's the only word.
+func (f *filler) makeRoom(text string, col int) (string, error) {
+	for len(text) > maxChars-f.wordBytes {
+		if len(f.words) == 0 {
+			if _, err := f.out.WriteString(text[:maxChars]); err != nil {
+				return "", err
+			}
+			text = text[maxChars:]
+			continue
+		}
+		if err := f.capFlush(len(f.words), col); err != nil {
+			return "", err
+		}
+	}
+	return text, nil
+}
+
+// addWord adds w, read up to the input column col, flushing the start of
+// the paragraph when the word buffer is full.
+func (f *filler) addWord(w word, col int) error {
+	f.words = append(f.words, w)
+	f.wordBytes += len(w.text)
+	if len(f.words) == maxWords-1 {
+		return f.capFlush(len(f.words)-1, col)
+	}
+	return nil
 }
 
 // flush fills and writes the pending paragraph. A tagged paragraph that
@@ -385,200 +421,101 @@ func (f *filler) flush() error {
 	// that would not distinguish the two heads, as set_other_indent in
 	// GNU fmt.c.
 	if f.opts.tagged && !f.opts.crown && !f.opts.splitOnly && f.state == 1 {
-		if f.other == runeLen(f.head) {
-			f.other = 0
-			if f.head == "" {
-				f.other = defIndent
-			}
-		}
+		f.settleOther(runeLen(f.head))
 		f.body = padHead(f.base, f.other)
 	}
 	f.active = false
 	f.state = 0
 	words := f.words
-	f.words = nil
+	defer func() {
+		clear(words)
+		f.words = words[:0]
+		f.wordBytes = 0
+	}()
 	if len(words) == 0 {
-		return f.emit(f.head + "\n")
+		return f.emitLine(append(append(f.buf[:0], f.head...), '\n'))
 	}
 	// The end of a paragraph is a sentence break, as the manual defines
 	// it, so the last word of every paragraph ends a sentence.
 	last := &words[len(words)-1]
 	last.period = true
 	last.final = true
-	best, err := f.optimize(words)
+	first, other := runeLen(f.head), runeLen(f.body)
+	best, err := f.optimize(words, first, other, f.seam)
 	if err != nil {
 		return err
 	}
-	from := 0
-	for from < len(words) {
+	_, err = f.putLines(words, best, len(words), first, other)
+	return err
+}
+
+// putLines writes the lines of words chosen in best up to the word upTo,
+// the first indented to first and the others to other, and returns the
+// length of the last one.
+func (f *filler) putLines(words []word, best []best, upTo, first, other int) (int, error) {
+	last := 0
+	for from := 0; from < upTo; {
 		if err := f.ctx.Err(); err != nil {
-			return err
+			return 0, err
 		}
 		to := best[from].next
-		indent := runeLen(f.body)
+		indent := other
 		if from == 0 {
-			indent = runeLen(f.head)
+			indent = first
 		}
-		if err := f.putLine(words, from, to, indent); err != nil {
-			return err
+		var err error
+		if last, err = f.putLine(words, from, to, indent); err != nil {
+			return 0, err
 		}
 		from = to
 	}
-	return nil
-}
-
-// best is the cheapest break after a word, with the length and the cost of
-// the line it opens.
-type best struct {
-	next   int
-	length int
-	cost   cost
-}
-
-// optimize settles the break after every word, from the last one backwards
-// so each choice sees the settled cost of the words it leaves over.
-func (f *filler) optimize(words []word) ([]best, error) {
-	n := len(words)
-	done := make([]best, n+1)
-	done[n] = best{next: n, length: f.opts.width}
-	for i := n - 1; i >= 0; i-- {
-		if err := f.ctx.Err(); err != nil {
-			return nil, err
-		}
-		line := runeLen(f.head)
-		if i > 0 {
-			line = runeLen(f.body)
-		}
-		line += words[i].chars
-		var chosen best
-		for j := i + 1; ; j++ {
-			c := f.lineCost(done, j, line) + done[j].cost
-			if chosen.next == 0 || c < chosen.cost {
-				chosen = best{next: j, length: line, cost: c}
-			}
-			if j == n {
-				break
-			}
-			line += words[j-1].space + words[j].chars
-			if line > f.opts.width {
-				break
-			}
-		}
-		chosen.cost += f.baseCost(words, i)
-		done[i] = chosen
-	}
-	return done, nil
-}
-
-// cost weighs a break as fmt.c does: the equivalent departure from the
-// goal length, times ten.
-type cost int64
-
-func equiv(n int) cost {
-	return cost(n * n)
-}
-
-func shortCost(n int) cost {
-	return equiv(10 * n)
-}
-
-func raggedCost(n int) cost {
-	return shortCost(n) / 2
-}
-
-func (f *filler) lineCost(done []best, j, line int) cost {
-	if j == len(done)-1 {
-		return 0
-	}
-	c := shortCost(f.opts.goal - line)
-	if done[j].next != len(done)-1 {
-		c += raggedCost(line - done[j].length)
-	}
-	return c
-}
-
-// baseCost is the constant component of breaking before a word: a bonus at
-// the end of a sentence, and the penalties for a break that orphans a
-// sentence's first or last word, all as the manual's sentence rules ask.
-func (f *filler) baseCost(words []word, i int) cost {
-	c := lineBase
-	if i > 0 {
-		prev := &words[i-1]
-		switch {
-		case prev.period:
-			if prev.final {
-				c -= sentenceBonus
-			} else {
-				c += noBreakCost
-			}
-		case prev.punct:
-			c -= punctBonus
-		case i > 1 && words[i-2].final:
-			c += widowCost(prev.chars)
-		}
-	}
-	if words[i].paren {
-		c -= parenBonus
-	} else if words[i].final {
-		c += orphanCost(words[i].chars)
-	}
-	return c
-}
-
-func widowCost(n int) cost {
-	return cost(widowBase / (n + 2))
-}
-
-func orphanCost(n int) cost {
-	return cost(orphanBase / (n + 2))
+	return last, nil
 }
 
 // putLine writes the words between two breaks, behind the prefix and the
-// indent column.
-func (f *filler) putLine(words []word, from, to, indent int) error {
-	var b strings.Builder
-	b.Grow(to - from + indent + 8)
+// indent column, and returns the length of the line.
+func (f *filler) putLine(words []word, from, to, indent int) (int, error) {
 	col := 0
-	f.putSpaces(&b, &col, f.prefixIndent)
+	b := f.putSpaces(f.buf[:0], &col, f.prefixIndent)
 	if f.opts.prefixSet {
-		b.WriteString(f.opts.prefix)
+		b = append(b, f.opts.prefix...)
 		col += runeLen(f.opts.prefix)
 	}
-	f.putSpaces(&b, &col, indent-col)
+	b = f.putSpaces(b, &col, indent-col)
 	for i := from; i < to; i++ {
-		b.WriteString(words[i].text)
+		b = append(b, words[i].text...)
 		col += words[i].chars
 		if i+1 < to {
-			f.putSpaces(&b, &col, words[i].space)
+			b = f.putSpaces(b, &col, words[i].space)
 		}
 	}
-	b.WriteByte('\n')
-	return f.emit(b.String())
+	return col, f.emitLine(append(b, '\n'))
 }
 
-// putSpaces advances the column by n, crossing tab stops with tabs once
-// the input had any.
-func (f *filler) putSpaces(b *strings.Builder, col *int, n int) {
+// putSpaces appends the spaces advancing the column by n to b, crossing tab
+// stops with tabs once the input had any.
+func (f *filler) putSpaces(b []byte, col *int, n int) []byte {
 	target := *col + n
 	if f.tabs {
 		if stop := target / tabStops * tabStops; *col+1 < stop {
 			for *col < stop {
-				b.WriteByte('\t')
+				b = append(b, '\t')
 				*col = (*col/tabStops + 1) * tabStops
 			}
 		}
 	}
 	for *col < target {
-		b.WriteByte(' ')
+		b = append(b, ' ')
 		*col++
 	}
+	return b
 }
 
-func (f *filler) emit(s string) error {
-	if _, err := io.WriteString(f.out, s); err != nil {
-		return &writeError{err: err}
-	}
-	return nil
+// emitLine writes b, keeping it as the buffer of the next line.
+func (f *filler) emitLine(b []byte) error {
+	f.buf = b
+	_, err := f.out.Write(b)
+	return err
 }
 
 func expandTabs(s string) string {
@@ -649,256 +586,19 @@ func runeLen(s string) int {
 	return utf8.RuneCountInString(s)
 }
 
-// options holds the parsed command line options.
-type options struct {
-	width      int
-	goal       int
-	crown      bool
-	tagged     bool
-	splitOnly  bool
-	uniform    bool
-	prefix     string
-	prefixLead int
-	prefixFull int
-	prefixSet  bool
-	goalRaw    string
-	widthSet   bool
-	goalSet    bool
-}
-
-// setPrefix follows set_prefix in fmt.c: the argument's spaces are
-// trimmed, the stripped lead becoming required before the prefix and the
-// stripped tail becoming required whitespace after it.
-func (o *options) setPrefix(raw string) {
-	o.prefixSet = true
-	o.prefixLead = len(raw) - len(strings.TrimLeft(raw, " "))
-	p := raw[o.prefixLead:]
-	o.prefixFull = len(p)
-	o.prefix = strings.TrimRight(p, " ")
-}
-
-// matchPrefix reports whether a line carries the prefix and is thus
-// subject to formatting, returning the count of characters consumed from
-// it for a failed copy_rest. The set_prefix lead is required even when the
-// trimmed prefix comes out empty.
-func (o options) matchPrefix(ws, rest string) (int, bool) {
-	if len(ws) < o.prefixLead {
-		return 0, false
-	}
-	if o.prefix == "" {
-		return 0, true
-	}
-	matched := commonPrefix(rest, o.prefix)
-	if matched < len(o.prefix) {
-		return matched, false
-	}
-	return matched, countBlanks(rest[matched:]) >= o.prefixFull-len(o.prefix)
-}
-
-// status1Error wraps the GNU numeric diagnostic, which fmt reports with
-// status 1 and without the try-help hint.
-type status1Error struct {
-	err error
-}
-
-func (e status1Error) Error() string { return e.err.Error() }
-
-func (e status1Error) Unwrap() error { return e.err }
-
-// hint1Error wraps a usage diagnostic that fmt.c also exits 1 with, after
-// closing it with the try-help hint.
-type hint1Error struct {
-	err error
-}
-
-func (e hint1Error) Error() string { return e.err.Error() }
-
-func (e hint1Error) Unwrap() error { return e.err }
-
-// setup derives the goal and the width left out, as fmt.c does: the width
-// defaults to 75, the goal to LEEWAY percent less, and a goal given alone
-// widens the width to it plus 10. A goal is bound to the width in effect
-// before that widening, exactly as the range given to xdectoumax is.
-func (o *options) setup() error {
-	if o.goalSet {
-		if o.goal > o.width {
-			return status1Error{fmt.Errorf("invalid goal: %s", quote(o.goalRaw))}
-		}
-		if !o.widthSet {
-			o.width = o.goal + 10
-		}
-		return nil
-	}
-	o.goal = o.width * (2*(100-leeway) + 1) / 200
-	return nil
-}
-
-var longOptions = map[string]rune{
-	"crown-margin":     'c',
-	"tagged-paragraph": 't',
-	"width":            'w',
-	"goal":             'g',
-	"prefix":           'p',
-	"split-only":       's',
-	"uniform-spacing":  'u',
-}
-
-var optSet = getopt.Set{Valued: "wgp", Long: longOptions}
-
-const usage = `Usage: fmt [-WIDTH] [OPTION]... [FILE]...
-Reformat each paragraph in the FILE(s), writing to standard output.
-The option -WIDTH is an abbreviated form of --width=DIGITS.
-With no FILE, or when FILE is -, read standard input.
-
-  -c
-  --crown-margin
-         preserve the indentation of the first two lines within a
-         paragraph, and align the left margin of each later line with
-         that of the second
-  -g
-  --goal=GOAL
-         try to make lines GOAL characters wide, 7% shorter than the
-         width by default
-  -p
-  --prefix=PREFIX
-         reformat only lines beginning with PREFIX, reattaching the
-         prefix to reformatted lines, and pass the others through
-  -s
-  --split-only
-         split long lines, but do not refill
-  -t
-  --tagged-paragraph
-         like crown margin, except that a first line indented like the
-         second stands as a one-line paragraph
-  -u
-  --uniform-spacing
-         one space between words, two after sentences
-  -w
-  --width=WIDTH
-         maximum line width, 75 characters by default, or GOAL plus 10
-         when only -g is given
-` + stdopts.Tail
-
-// legacyWidth splits the old plain form of the width, a dash followed by a
-// digit, as fmt.c recognizes it in the first argument alone. The rest is
-// validated as a width, so a mixed value like -72x errors like GNU's.
-func legacyWidth(s string) (string, bool) {
-	if len(s) > 1 && s[0] == '-' && numparse.IsDigit(s[1]) {
-		return s[1:], true
-	}
-	return "", false
-}
-
-func parseFlags(args []string) (options, []string, error) {
-	opts := options{width: defaultWidth}
-	if len(args) > 0 {
-		if digits, ok := legacyWidth(args[0]); ok {
-			n, err := parseDim("width", digits)
-			if err != nil {
-				return opts, nil, err
-			}
-			opts.width, opts.widthSet = n, true
-			args = args[1:]
-		}
-	}
-	operands, err := optSet.Parse(args, func(opt rune, value string) error {
-		switch opt {
-		case 'c':
-			opts.crown = true
-		case 'g':
-			n, err := parseDim("goal", value)
-			if err != nil {
-				return err
-			}
-			opts.goal, opts.goalSet, opts.goalRaw = n, true, value
-		case 'p':
-			opts.setPrefix(value)
-		case 's':
-			opts.splitOnly = true
-		case 't':
-			opts.tagged = true
-		case 'u':
-			opts.uniform = true
-		case 'w':
-			n, err := parseDim("width", value)
-			if err != nil {
-				return err
-			}
-			opts.width, opts.widthSet = n, true
-		default:
-			if opt >= '0' && opt <= '9' {
-				return hint1Error{fmt.Errorf("invalid option -- %c; -WIDTH is recognized"+
-					" only when it is the first\noption; use -w N instead", opt)}
-			}
-			return getopt.InvalidOption(opt)
-		}
-		return nil
-	})
-	if err != nil {
-		return opts, operands, err
-	}
-	err = opts.setup()
-	return opts, operands, err
-}
-
-func parseDim(name, s string) (int, error) {
-	n, err := numparse.Unsigned(s)
-	if err != nil || n > maxWidth {
-		return 0, status1Error{fmt.Errorf("invalid %s: %s", name, quote(s))}
-	}
-	return int(n), nil
-}
-
-// quote shows a value the way gnulib's quote does: as it stands when it is
-// a safe shell word, single quoted otherwise.
-func quote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
-		case strings.IndexByte("@%+=:,./-_", c) >= 0:
-		default:
-			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-		}
-	}
-	return s
-}
-
-// writeError marks an error as coming from writing to the standard output.
-type writeError struct {
-	err error
-}
-
-func (e *writeError) Error() string {
-	return e.err.Error()
-}
-
-func (e *writeError) Unwrap() error {
-	return e.err
-}
-
 const (
 	defaultWidth = 75
 	maxWidth     = 2500
 	tabStops     = 8
 	leeway       = 7
 	defIndent    = 3
+	maxWords     = 1000 // MAXWORDS
+	maxChars     = 5000 // MAXCHARS
 )
 
-// The cost table of fmt.c, in its units of a tenth of a column deviation.
 const (
-	lineBase      = cost(4900)   // EQUIV (70)
-	widowBase     = 40000        // EQUIV (200), scaled by the word length
-	orphanBase    = 22500        // EQUIV (150), scaled by the word length
-	sentenceBonus = cost(2500)   // EQUIV (50)
-	noBreakCost   = cost(360000) // EQUIV (600)
-	parenBonus    = cost(1600)   // EQUIV (40)
-	punctBonus    = cost(1600)   // EQUIV (40)
-	openSet       = "(['`\""
-	closeSet      = ")]'\""
+	openSet  = "(['`\""
+	closeSet = ")]'\""
 )
 
 // punctSet is the C locale punctuation of ispunct.

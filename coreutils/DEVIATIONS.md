@@ -198,9 +198,6 @@
 
 ### fmt
 
-* Optimizes each paragraph in one piece, while fmt.c stops at a buffer of
-  a thousand words and stitches a costed seam there: output can differ
-  past that size, and the whole paragraph is kept in memory.
 * Counts the width in characters, where the C program counts bytes, so
   lines with multibyte text wrap at different places than GNU's.
 * Reports unparsable or out-of-range numbers with GNU's wording, quote

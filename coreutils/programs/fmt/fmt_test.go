@@ -741,16 +741,29 @@ func TestRunCostRules(t *testing.T) {
 }
 
 func TestRunLongParagraph(t *testing.T) {
-	// fmt.c stops optimizing whole paragraphs past its 1000 word buffer
-	// and stitches a costed seam there; the paragraph is optimized in one
-	// piece here, so this pins the chosen shape past those limits.
-	full := strings.Repeat("word ", 13) + "word\n"
+	// Like fmt.c, the start of a paragraph past its buffers of 1000 words
+	// or 5000 bytes is written before the rest is read, at a costed seam,
+	// as GNU fmt 9.12 writes these.
+	line := func(n int) string {
+		return strings.Repeat("word ", n-1) + "word\n"
+	}
+	long := strings.Repeat("x", 6000)
 	tests := []testutil.Case{
 		{
-			Name:  "a paragraph past fmt.c's buffer is optimized whole",
+			Name:  "a paragraph past the word buffer",
 			Stdin: strings.NewReader(strings.Repeat("word ", 1200) + "end\n"),
-			Want: strings.Repeat(full, 85) +
-				strings.Repeat("word ", 10) + "end\n",
+			Want: strings.Repeat(line(14), 67) + strings.Repeat(line(15), 3) +
+				strings.Repeat(line(14), 15) + strings.Repeat("word ", 7) + "end\n",
+		},
+		{
+			Name:  "a word past the byte buffer",
+			Stdin: strings.NewReader("  " + long + " end\n"),
+			Want:  long[:5000] + "  " + long[5000:] + "\n  end\n",
+		},
+		{
+			Name:  "words past the byte buffer",
+			Stdin: strings.NewReader("a " + long + "\n"),
+			Want:  "a\n" + long[:5000] + long[5000:] + "\n",
 		},
 	}
 
@@ -1098,6 +1111,20 @@ func TestRunClose(t *testing.T) {
 	}
 }
 
+func TestRunDiagnosticOrder(t *testing.T) {
+	out := new(bytes.Buffer)
+	rt := &coreutils.Runtime{Stdout: out, Stderr: out, FS: testFS()}
+	err := New(rt).Run(t.Context(), "one.txt", "missing.txt", "two.txt")
+
+	if code := testutil.ExitCode(t, err); code != 1 {
+		t.Fatalf("Run() exit code = %d, want 1 (error = %v)", code, err)
+	}
+	want := "hello\nfmt: missing.txt: file does not exist\nworld\n"
+	if got := out.String(); got != want {
+		t.Errorf("Run() output = %q, want %q", got, want)
+	}
+}
+
 func TestRunWriteError(t *testing.T) {
 	writeErr := errors.New("write failed")
 
@@ -1167,7 +1194,7 @@ func TestOptimizeContext(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		f := &filler{ctx: ctx, opts: opts}
-		if _, err := f.optimize(words); !errors.Is(err, context.Canceled) {
+		if _, err := f.optimize(words, 0, 0, 0); !errors.Is(err, context.Canceled) {
 			t.Errorf("optimize() error = %v, want context.Canceled", err)
 		}
 	})
@@ -1177,7 +1204,7 @@ func TestOptimizeContext(t *testing.T) {
 		defer cancel()
 		cc := &countCtx{Context: ctx, left: 3, cancel: cancel}
 		f := &filler{ctx: cc, opts: opts}
-		if _, err := f.optimize(words); !errors.Is(err, context.Canceled) {
+		if _, err := f.optimize(words, 0, 0, 0); !errors.Is(err, context.Canceled) {
 			t.Fatalf("optimize() error = %v, want context.Canceled", err)
 		}
 		// The cancel fired on the third Err report, one check per word,
