@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -188,7 +187,7 @@ func (p *Prog) copyFile(ctx context.Context, e fsop.Pair, fi fs.FileInfo, opts o
 		return fmt.Errorf("cannot create '%s': %v", e.DstName, patherr.Unwrap(err))
 	}
 
-	_, copyErr := io.Copy(out, ctxio.NewReader(ctx, in))
+	_, copyErr := ctxio.Copy(ctx, out, in)
 	inErr := in.Close()
 	outErr := out.Close()
 	switch {

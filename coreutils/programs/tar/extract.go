@@ -147,7 +147,7 @@ func (a *archiver) extractEntry(ctx context.Context, tr *tar.Reader, name string
 		if err != nil {
 			return err
 		}
-		_, copyErr := io.Copy(out, ctxio.NewReader(ctx, tr))
+		_, copyErr := ctxio.Copy(ctx, out, tr)
 		closeErr := out.Close()
 		if copyErr != nil {
 			return copyErr

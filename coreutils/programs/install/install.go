@@ -291,7 +291,7 @@ func (p *Prog) installFile(ctx context.Context, e fsop.Pair, set settings) error
 	if err != nil {
 		return fmt.Errorf("cannot create '%s': %v", e.DstName, patherr.Unwrap(err))
 	}
-	_, copyErr := io.Copy(out, ctxio.NewReader(ctx, in))
+	_, copyErr := ctxio.Copy(ctx, out, in)
 	outErr := out.Close()
 	switch {
 	case copyErr != nil:

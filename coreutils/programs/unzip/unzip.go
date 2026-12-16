@@ -882,7 +882,7 @@ func (r *runner) extractFile(ctx context.Context, target, resolved string, file 
 		return nil
 	}
 	sum := crc32.NewIEEE()
-	_, copyErr := io.Copy(io.MultiWriter(out, sum), ctxio.NewReader(ctx, rc))
+	_, copyErr := ctxio.Copy(ctx, io.MultiWriter(out, sum), rc)
 	closeErr := out.Close()
 	if copyErr != nil {
 		if ctx.Err() != nil {

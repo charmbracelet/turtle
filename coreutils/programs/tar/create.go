@@ -243,7 +243,7 @@ func (a *archiver) writeEntry(ctx context.Context, tw *tar.Writer, name, resolve
 		a.failCreate(name, err)
 		return
 	}
-	_, copyErr := io.Copy(tw, ctxio.NewReader(ctx, in))
+	_, copyErr := ctxio.Copy(ctx, tw, in)
 	closeErr := in.Close()
 	if copyErr != nil {
 		a.failCreate(name, copyErr)
