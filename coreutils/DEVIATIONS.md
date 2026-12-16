@@ -414,7 +414,9 @@
   it like the bare long form.
 * The undocumented shorthand aliases of GNU od (`-B`, `-D`, `-e`, `-F`,
   `-H`, `-h`, `-I`, `-L`, `-O` and `-X`) are not taken.
-* The input is read whole before it is formatted, rather than streamed.
+* An input which can't be opened or read ends the dump: the dump of the
+  inputs before it is written with its final offset, then the diagnostic,
+  where GNU reports it and goes on with the next input.
 
 ### patch
 
@@ -520,6 +522,13 @@
   can hold are refused with `too many input lines` where GNU dies with
   `memory exhausted`.
 * The overflow diagnostics lack GNU's errno suffixes.
+
+### split
+
+* With `-n`, an input which isn't a regular file, like a pipe, is read
+  whole into memory to learn its size in the byte (`N`, `K/N`) and line
+  (`l/N`, `l/K/N`) modes, where GNU spools it to a temporary file; the
+  round robin modes (`r/N`, `r/K/N`) stream it.
 
 ### stat
 

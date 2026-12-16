@@ -547,9 +547,11 @@ func TestRunContext(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 
+		// Enough items to fill the output buffer more than once.
+		const items = 20000
 		var input strings.Builder
-		for i := range 500 {
-			fmt.Fprintf(&input, "a%03d a%03d\n", i, i+1)
+		for i := range items {
+			fmt.Fprintf(&input, "a%05d a%05d\n", i, i+1)
 		}
 		w := &cancelWriter{cancel: cancel}
 		rt := &coreutils.Runtime{
@@ -561,8 +563,11 @@ func TestRunContext(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("Run() error = %v, want context.Canceled", err)
 		}
-		if got := strings.Count(w.buf.String(), "\n"); got != 1 {
-			t.Errorf("Run() wrote %d items, want it to stop after the first", got)
+		if w.writes != 1 {
+			t.Errorf("Run() wrote %d times, want it to stop after the first", w.writes)
+		}
+		if got := strings.Count(w.buf.String(), "\n"); got >= items {
+			t.Errorf("Run() wrote %d items, want it to stop part way", got)
 		}
 	})
 }

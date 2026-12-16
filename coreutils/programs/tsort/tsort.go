@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -21,6 +20,7 @@ import (
 
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 )
@@ -67,27 +67,30 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		in = input.New(operands[0])
 	}
 
-	loops, err := p.order(ctx, in)
+	out := output.Stdout(p.Runtime, "tsort")
+	loops, err := p.order(ctx, in, out)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	p.reportLoops(in, loops)
-	if err != nil {
-		return p.fail(in, err)
-	}
-	if len(loops) > 0 {
+	p.reportLoops(out, in, loops)
+	switch {
+	case errors.As(err, new(*output.WriteError)):
+	case err != nil:
+		p.report(out, in, err)
+		err = &coreutils.ExitError{Code: 1}
+	case len(loops) > 0:
 		code := 1
 		if opts.count {
 			code = min(len(loops), maxCycles)
 		}
-		return &coreutils.ExitError{Code: code}
+		err = &coreutils.ExitError{Code: code}
 	}
-	return nil
+	return out.Finish(1, err)
 }
 
-// order reads the whole input, sorts its graph and closes the input only
-// then, as GNU does, so a close failure comes after the written output.
-func (p *Prog) order(ctx context.Context, in input.Input) (loops [][]string, err error) {
+// order reads the whole input, sorts its graph to out and closes the input
+// only then, as GNU does, so a close failure comes after the written output.
+func (p *Prog) order(ctx context.Context, in input.Input, out *output.Writer) (loops [][]string, err error) {
 	r, err := input.Open(p.Runtime, ctx, in)
 	if err != nil {
 		return nil, err
@@ -112,34 +115,36 @@ func (p *Prog) order(ctx context.Context, in input.Input) (loops [][]string, err
 	for i := 0; i < len(tokens); i += 2 {
 		g.addPair(tokens[i], tokens[i+1])
 	}
-	return g.sort(ctx, p.Stdout)
+	// The output is flushed before the input is closed, so a write error
+	// wins over a close error.
+	if loops, err = g.sort(ctx, out); err == nil {
+		err = out.Flush()
+	}
+	return loops, err
 }
 
-func (p *Prog) reportLoops(in input.Input, loops [][]string) {
+// reportLoops reports the loops after the output written so far.
+func (p *Prog) reportLoops(out *output.Writer, in input.Input, loops [][]string) {
 	for _, loop := range loops {
-		stdopts.Errorf(p.Runtime, "tsort", "%s: input contains a loop:", label(in))
+		out.Errorf("%s: input contains a loop:", label(in))
 		for _, name := range loop {
-			stdopts.Errorf(p.Runtime, "tsort", "%s", name)
+			out.Errorf("%s", name)
 		}
 	}
 }
 
-func (p *Prog) fail(in input.Input, err error) error {
+// report reports a failure other than a write error.
+func (p *Prog) report(out *output.Writer, in input.Input, err error) {
 	var odd *oddError
 	var read *readError
-	var writeErr *writeError
 	switch {
-	case errors.As(err, &writeErr):
-		stdopts.Errorf(p.Runtime, "tsort", "write error: %v", writeErr.err)
-		return &coreutils.ExitError{Code: 1, Err: writeErr.err}
 	case errors.As(err, &odd):
-		stdopts.Errorf(p.Runtime, "tsort", "%s: input contains an odd number of tokens", label(in))
+		out.Errorf("%s: input contains an odd number of tokens", label(in))
 	case errors.As(err, &read):
-		stdopts.Errorf(p.Runtime, "tsort", "%s: read error: %v", label(in), patherr.Unwrap(read.err))
+		out.Errorf("%s: read error: %v", label(in), patherr.Unwrap(read.err))
 	default:
-		stdopts.Errorf(p.Runtime, "tsort", "%s: %v", label(in), patherr.Unwrap(err))
+		out.Errorf("%s: %v", label(in), patherr.Unwrap(err))
 	}
-	return &coreutils.ExitError{Code: 1}
 }
 
 // label names the input in the colon diagnostics. Like the digest checker
@@ -240,7 +245,7 @@ func (g *graph) node(name string) int {
 // recorded, and when nothing is left to emit, one cycle is reported and
 // its closing relation removed so the sort can resume. It returns the
 // context error when ctx is done part way through the output.
-func (g *graph) sort(ctx context.Context, out io.Writer) ([][]string, error) {
+func (g *graph) sort(ctx context.Context, out *output.Writer) ([][]string, error) {
 	order := g.byName()
 	emitted := make([]bool, len(g.names))
 	var loops [][]string
@@ -257,8 +262,11 @@ func (g *graph) sort(ctx context.Context, out io.Writer) ([][]string, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if _, err := fmt.Fprintln(out, g.names[i]); err != nil {
-				return nil, &writeError{err: err}
+			if _, err := out.WriteString(g.names[i]); err != nil {
+				return nil, err
+			}
+			if _, err := out.WriteString("\n"); err != nil {
+				return nil, err
 			}
 			emitted[i] = true
 			done++
@@ -363,14 +371,6 @@ type readError struct {
 func (e *readError) Error() string { return "read error: " + e.err.Error() }
 
 func (e *readError) Unwrap() error { return e.err }
-
-type writeError struct {
-	err error
-}
-
-func (e *writeError) Error() string { return e.err.Error() }
-
-func (e *writeError) Unwrap() error { return e.err }
 
 // options holds the parsed command line options.
 type options struct {

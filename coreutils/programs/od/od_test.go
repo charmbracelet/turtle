@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -236,6 +237,27 @@ func TestRunWidth(t *testing.T) {
 			stdin:   bytes.NewReader([]byte{1, 2, 3, 4}),
 			want:    "0000000 001001\n0000002 002003\n0000004\n",
 			wantErr: "od: warning: invalid width 3; using 2 instead\n",
+		},
+		{
+			name:    "the width is checked on an empty input too",
+			args:    []string{"-w3"},
+			stdin:   bytes.NewReader(nil),
+			want:    "0000000\n",
+			wantErr: "od: warning: invalid width 3; using 2 instead\n",
+		},
+		{
+			name:     "a width too large is rejected",
+			args:     []string{"-w100000000000000"},
+			stdin:    stdin(),
+			wantErr:  "od: width 100000000000000 is too large\n",
+			wantCode: 1,
+		},
+		{
+			name:     "a width too large is rejected before reading",
+			args:     []string{"-w100000000000000", "missing"},
+			files:    fsx.MemoryFS{},
+			wantErr:  "od: width 100000000000000 is too large\n",
+			wantCode: 1,
 		},
 	})
 }
@@ -735,6 +757,151 @@ func TestRunEndlessInputStopsAtCount(t *testing.T) {
 	}
 }
 
+func TestRunStreaming(t *testing.T) {
+	files := func() fsx.MemoryFS {
+		return fsx.MemoryFS{
+			"a10": {Data: bytes.Repeat([]byte("a"), 10)},
+			"a22": {Data: bytes.Repeat([]byte("a"), 22)},
+			"x16": {Data: bytes.Repeat([]byte("x"), 16)},
+			"s":   {Data: []byte("abc\x00de")},
+			"t":   {Data: []byte("fgh\x00ij")},
+			"e":   {},
+		}
+	}
+	runOdTests(t, []odTest{
+		{
+			name:  "duplicates are suppressed across files",
+			args:  []string{"-c", "a10", "a22"},
+			files: files(),
+			want:  "0000000   a   a   a   a   a   a   a   a   a   a   a   a   a   a   a   a\n*\n0000040\n",
+		},
+		{
+			name:  "a block spans the files",
+			args:  []string{"-tx1", "-w4", "s", "t"},
+			files: files(),
+			want:  "0000000 61 62 63 00\n0000004 64 65 66 67\n0000010 68 00 69 6a\n0000014\n",
+		},
+		{
+			name:  "a skip spans the files",
+			args:  []string{"-c", "-j12", "-N3", "a10", "s", "t"},
+			files: files(),
+			want:  "0000014   c  \\0   d\n0000017\n",
+		},
+		{
+			name:     "a skip past the end of all the files",
+			args:     []string{"-j33", "a10", "a22"},
+			files:    files(),
+			wantErr:  "od: cannot skip past end of combined input\n",
+			wantCode: 1,
+		},
+		{
+			name:  "a skip ends at the end of a file",
+			args:  []string{"-c", "-j10", "a10", "s"},
+			files: files(),
+			want:  "0000012   a   b   c  \\0   d   e\n0000020\n",
+		},
+		{
+			name:  "a skip to the end of the only file",
+			args:  []string{"-c", "-j10", "a10"},
+			files: files(),
+			want:  "0000012\n",
+		},
+		{
+			name:  "a skip spans the standard input",
+			args:  []string{"-c", "-j3", "-", "s"},
+			stdin: strings.NewReader("xy"),
+			files: files(),
+			want:  "0000003   b   c  \\0   d   e\n0000010\n",
+		},
+		{
+			name:  "strings span the files",
+			args:  []string{"-S2", "s", "t"},
+			files: files(),
+			want:  "0000000 abc\n0000004 defgh\n",
+		},
+		{
+			name:  "the files after the count are not opened",
+			args:  []string{"-c", "-N16", "x16", "missing"},
+			files: files(),
+			want:  "0000000   x   x   x   x   x   x   x   x   x   x   x   x   x   x   x   x\n0000020\n",
+		},
+		{
+			name:     "the lines before a missing file are written",
+			args:     []string{"-c", "x16", "missing", "a10"},
+			files:    files(),
+			want:     "0000000   x   x   x   x   x   x   x   x   x   x   x   x   x   x   x   x\n0000020\n",
+			wantErr:  "od: missing: file does not exist\n",
+			wantCode: 1,
+		},
+		{
+			name:     "the partial block before a missing file is written",
+			args:     []string{"-c", "a22", "missing", "x16"},
+			files:    files(),
+			want:     "0000000   a   a   a   a   a   a   a   a   a   a   a   a   a   a   a   a\n0000020   a   a   a   a   a   a\n0000026\n",
+			wantErr:  "od: missing: file does not exist\n",
+			wantCode: 1,
+		},
+		{
+			name:     "a partial block spanning the files before a missing one",
+			args:     []string{"-tx1", "-w8", "s", "t", "missing"},
+			files:    files(),
+			want:     "0000000 61 62 63 00 64 65 66 67\n0000010 68 00 69 6a\n0000014\n",
+			wantErr:  "od: missing: file does not exist\n",
+			wantCode: 1,
+		},
+		{
+			name:     "an empty file before a missing one ends with its offset",
+			args:     []string{"-c", "e", "missing"},
+			files:    files(),
+			want:     "0000000\n",
+			wantErr:  "od: missing: file does not exist\n",
+			wantCode: 1,
+		},
+		{
+			name:     "nothing is written when no input opens",
+			args:     []string{"-c", "missing", "a10"},
+			files:    files(),
+			wantErr:  "od: missing: file does not exist\n",
+			wantCode: 1,
+		},
+	})
+}
+
+// failAfter fails every write once it has taken n bytes.
+type failAfter struct {
+	n   int
+	got int
+}
+
+func (w *failAfter) Write(p []byte) (int, error) {
+	if w.got >= w.n {
+		return 0, errors.New("full")
+	}
+	w.got += len(p)
+	return len(p), nil
+}
+
+func TestRunEndlessInputStreams(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stderr := new(bytes.Buffer)
+	prog := New(&coreutils.Runtime{Stdin: endlessA{}, Stdout: &failAfter{n: 1}, Stderr: stderr})
+	err := prog.Run(ctx, "-v")
+	if code := exitCode(err); code != 1 {
+		t.Fatalf("Run() error = %v, want exit status 1", err)
+	}
+	if got, want := stderr.String(), "od: write error: full\n"; got != want {
+		t.Errorf("Run() stderr = %q, want %q", got, want)
+	}
+}
+
+func exitCode(err error) int {
+	if exitErr, ok := errors.AsType[*coreutils.ExitError](err); ok {
+		return exitErr.Code
+	}
+	return -1
+}
+
 func TestHelpVersion(t *testing.T) {
 	t.Run("help", func(t *testing.T) {
 		stdout := new(bytes.Buffer)
@@ -758,4 +925,50 @@ func TestHelpVersion(t *testing.T) {
 			t.Errorf("Run() stdout = %q, want %q", got, want)
 		}
 	})
+}
+
+// A skip seeks in regular files instead of reading through them.
+func TestRunSkipSeeks(t *testing.T) {
+	data := append(bytes.Repeat([]byte{'a'}, 1<<20), 'b', 'c')
+	fsys := &readCountFS{MemoryFS: fsx.MemoryFS{"big": {Data: data}, "small": {Data: []byte("de")}}}
+	stdout := new(bytes.Buffer)
+	rt := &coreutils.Runtime{Stdout: stdout, Stderr: new(bytes.Buffer), FS: fsys}
+	if err := New(rt).Run(t.Context(), "-c", "-j", "1048576", "big", "small"); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if got, want := stdout.String(), "4000000   b   c   d   e\n4000004\n"; got != want {
+		t.Errorf("Run() stdout = %q, want %q", got, want)
+	}
+	if fsys.read > 64*1024 {
+		t.Errorf("Run() read %d bytes, want the skipped ones sought over", fsys.read)
+	}
+}
+
+// readCountFS counts the bytes read from its files.
+type readCountFS struct {
+	fsx.MemoryFS
+	read int
+}
+
+func (f *readCountFS) Open(name string) (fs.File, error) {
+	file, err := f.MemoryFS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return &readCountFile{File: file, fsys: f}, nil
+}
+
+type readCountFile struct {
+	fs.File
+	fsys *readCountFS
+}
+
+func (f *readCountFile) Read(p []byte) (int, error) {
+	n, err := f.File.Read(p)
+	f.fsys.read += n
+	return n, err
+}
+
+func (f *readCountFile) Seek(offset int64, whence int) (int64, error) {
+	return f.File.(io.Seeker).Seek(offset, whence)
 }

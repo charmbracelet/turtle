@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"sort"
 	"strings"
 	"testing"
@@ -622,6 +623,163 @@ func TestRunNumber(t *testing.T) {
 	}
 }
 
+// roundRobinFiles returns the pieces of round robin over the lines l1 to
+// l<lines> into n chunks, named with two letter suffixes.
+func roundRobinFiles(lines, n int) map[string]string {
+	files := make(map[string]string)
+	for i := 1; i <= lines; i++ {
+		c := (i - 1) % n
+		name := "x" + string(rune('a'+c/26)) + string(rune('a'+c%26))
+		files[name] += fmt.Sprintf("l%d\n", i)
+	}
+	return files
+}
+
+func TestRunNumberFile(t *testing.T) {
+	in := func(data string) fsx.MemoryFS {
+		return fsx.MemoryFS{"in": {Data: []byte(data)}}
+	}
+	many := roundRobinFiles(140, 70)
+	many["in"] = lines(1, 140)
+	exhausted := make(map[string]string)
+	for c := range 26 {
+		exhausted["x"+string(rune('a'+c))] = fmt.Sprintf("l%d\nl%d\n", c+1, c+31)
+	}
+	exhausted["in"] = lines(1, 60)
+	tests := []testCase{
+		{
+			Name:      "byte chunks",
+			FS:        in("abcdefgh"),
+			Args:      []string{"-n", "3", "in"},
+			WantFiles: map[string]string{"in": "abcdefgh", "xaa": "abc", "xab": "def", "xac": "gh"},
+		},
+		{
+			Name:      "the kth byte chunk",
+			FS:        in("abcdefgh"),
+			Args:      []string{"-n", "2/3", "in"},
+			wantFiles: []string{"in"},
+			Want:      "def",
+		},
+		{
+			Name:      "line chunks",
+			FS:        in("ab\ncd\nef\ngh\n"),
+			Args:      []string{"-n", "l/3", "in"},
+			WantFiles: map[string]string{"in": "ab\ncd\nef\ngh\n", "xaa": "ab\ncd\n", "xab": "ef\n", "xac": "gh\n"},
+		},
+		{
+			Name:      "the kth line chunk",
+			FS:        in("ab\ncd\nef\ngh\n"),
+			Args:      []string{"-n", "l/2/3", "in"},
+			wantFiles: []string{"in"},
+			Want:      "ef\n",
+		},
+		{
+			Name:      "empty line chunks are created",
+			FS:        in("abcdefgh\n"),
+			Args:      []string{"-n", "l/3", "in"},
+			WantFiles: map[string]string{"in": "abcdefgh\n", "xaa": "abcdefgh\n", "xab": "", "xac": ""},
+		},
+		{
+			Name:      "round robin",
+			FS:        in("a\nb\nc\nd\ne"),
+			Args:      []string{"-n", "r/2", "in"},
+			WantFiles: map[string]string{"in": "a\nb\nc\nd\ne", "xaa": "a\nc\ne", "xab": "b\nd\n"},
+		},
+		{
+			Name:      "the kth round robin chunk",
+			FS:        in("a\nb\nc\nd\n"),
+			Args:      []string{"-n", "r/2/4", "in"},
+			wantFiles: []string{"in"},
+			Want:      "b\n",
+		},
+		{
+			Name:      "round robin over more chunks than open pieces",
+			FS:        in(lines(1, 140)),
+			Args:      []string{"-n", "r/70", "in"},
+			WantFiles: many,
+		},
+		{
+			Name:      "round robin completes the chunks before the suffixes run out",
+			FS:        in(lines(1, 60)),
+			Args:      []string{"-a", "1", "-n", "r/30", "in"},
+			WantFiles: exhausted,
+			WantErr:   "split: output file suffixes exhausted\n",
+			WantExit:  1,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.Name, func(t *testing.T) {
+			runCase(t, test)
+		})
+	}
+}
+
 func TestHelpVersion(t *testing.T) {
 	testutil.HelpVersion(t, New, "split", usage)
+}
+
+// The selected chunk is the piece of the same number, and the input before
+// it is sought over rather than read.
+func TestRunNumberSeeks(t *testing.T) {
+	var data strings.Builder
+	for i := range 3000 {
+		data.WriteString(strings.Repeat("x", i*37%200) + "\n")
+	}
+	data.WriteString("tail")
+	for _, mode := range []string{"", "l/"} {
+		for _, n := range []int{1, 2, 3, 7, 50} {
+			fsys := &readCountFS{MemoryFS: fsx.MemoryFS{"in": {Data: []byte(data.String())}}}
+			rt := &coreutils.Runtime{Stdout: io.Discard, Stderr: io.Discard, FS: fsys}
+			if err := New(rt).Run(t.Context(), "-n", fmt.Sprintf("%s%d", mode, n), "in"); err != nil {
+				t.Fatalf("split -n %s%d: %v", mode, n, err)
+			}
+			for k := 1; k <= n; k++ {
+				want, err := fs.ReadFile(fsys.MemoryFS, "x"+string(rune('a'+(k-1)/26))+string(rune('a'+(k-1)%26)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				stdout := new(bytes.Buffer)
+				fsys.read = 0
+				rt := &coreutils.Runtime{Stdout: stdout, Stderr: io.Discard, FS: fsys}
+				if err := New(rt).Run(t.Context(), "-n", fmt.Sprintf("%s%d/%d", mode, k, n), "in"); err != nil {
+					t.Fatalf("split -n %s%d/%d: %v", mode, k, n, err)
+				}
+				if got := stdout.String(); got != string(want) {
+					t.Errorf("split -n %s%d/%d = %q, want %q", mode, k, n, got, want)
+				}
+				if limit := len(want) + 64*1024; fsys.read > limit {
+					t.Errorf("split -n %s%d/%d read %d bytes, want at most %d", mode, k, n, fsys.read, limit)
+				}
+			}
+		}
+	}
+}
+
+// readCountFS counts the bytes read from its files.
+type readCountFS struct {
+	fsx.MemoryFS
+	read int
+}
+
+func (f *readCountFS) Open(name string) (fs.File, error) {
+	file, err := f.MemoryFS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return &readCountFile{File: file, fsys: f}, nil
+}
+
+type readCountFile struct {
+	fs.File
+	fsys *readCountFS
+}
+
+func (f *readCountFile) Read(p []byte) (int, error) {
+	n, err := f.File.Read(p)
+	f.fsys.read += n
+	return n, err
+}
+
+func (f *readCountFile) Seek(offset int64, whence int) (int64, error) {
+	return f.File.(io.Seeker).Seek(offset, whence)
 }

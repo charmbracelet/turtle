@@ -6,6 +6,7 @@
 package csplit
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,7 +25,6 @@ import (
 	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
-	"charm.land/turtle/coreutils/internal/textutil"
 )
 
 // Prog is the csplit core utility.
@@ -141,7 +141,7 @@ type splitter struct {
 	lines   [][]byte
 	current int64 // the current line, 1-based
 	created []string
-	out     io.WriteCloser
+	out     *output.Writer
 	outName string
 	written int64
 	failed  bool // whether writing to out failed
@@ -312,6 +312,7 @@ func (s *splitter) processRegexp(ctx context.Context, c control, rep int64) erro
 func (s *splitter) writeTo(ctx context.Context, target int64) error {
 	for s.current < target {
 		if err := ctx.Err(); err != nil {
+			_ = s.out.Flush()
 			return err
 		}
 		if s.skipLines[s.current] {
@@ -327,6 +328,10 @@ func (s *splitter) writeTo(ctx context.Context, target int64) error {
 		s.written += int64(len(line))
 		s.current++
 	}
+	if err := s.out.Flush(); err != nil {
+		s.failed = true
+		return &writeError{name: s.outName, err: err}
+	}
 	return nil
 }
 
@@ -341,7 +346,7 @@ func (s *splitter) createFile() error {
 	if err != nil {
 		return &writeError{name: name, err: err}
 	}
-	s.out = f
+	s.out = output.Open(s.p.Runtime, "csplit", f)
 	s.outName = name
 	s.failed = false
 	s.created = append(s.created, name)
@@ -420,13 +425,22 @@ func (e *matchError) Error() string {
 // readLines reads the whole input as lines, keeping the newline of each.
 // The last line may not have one.
 func readLines(ctx context.Context, r io.Reader) ([][]byte, error) {
-	var lines [][]byte
-	err := textutil.Each(ctx, r, '\n', func(rec []byte) error {
-		lines = append(lines, rec)
-		return nil
-	})
+	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// The lines share the buffer, capped so no append reaches the next.
+	lines := make([][]byte, 0, bytes.Count(data, []byte{'\n'})+1)
+	for len(data) > 0 {
+		n := bytes.IndexByte(data, '\n') + 1
+		if n == 0 {
+			n = len(data)
+		}
+		lines = append(lines, data[:n:n])
+		data = data[n:]
 	}
 	return lines, nil
 }

@@ -9,6 +9,7 @@
 package split
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -137,9 +138,38 @@ type pieceWriter struct {
 	from      int64
 	addSuffix string
 	count     int64 // the suffix number of the current piece
-	file      io.WriteCloser
-	name      string
+	cur       piece
 	input     fs.FileInfo // nil for the standard input
+}
+
+// piece is an output file and the buffer of its writes.
+type piece struct {
+	name string
+	file io.WriteCloser
+	buf  *bufio.Writer
+}
+
+func (pc *piece) write(data []byte) error {
+	if _, err := pc.buf.Write(data); err != nil {
+		return &writeError{name: pc.name, err: err}
+	}
+	return nil
+}
+
+// close flushes and closes the file, if open.
+func (pc *piece) close() error {
+	if pc.file == nil {
+		return nil
+	}
+	err := pc.buf.Flush()
+	if cerr := pc.file.Close(); err == nil {
+		err = cerr
+	}
+	pc.file = nil
+	if err != nil {
+		return &writeError{name: pc.name, err: err}
+	}
+	return nil
 }
 
 // errSuffixesExhausted signals that no more suffixes can be formed.
@@ -187,21 +217,48 @@ func (w *pieceWriter) open() error {
 	if err := w.close(); err != nil {
 		return err
 	}
+	name, f, err := w.openFile()
+	if err != nil {
+		return err
+	}
+	w.cur.file, w.cur.name = f, name
+	if w.cur.buf == nil {
+		w.cur.buf = bufio.NewWriterSize(f, pieceBuffer)
+	} else {
+		w.cur.buf.Reset(f)
+	}
+	return nil
+}
+
+// openAt creates the file of piece n, relative to the first suffix, as a
+// piece of its own, apart from the current one.
+func (w *pieceWriter) openAt(n int64, bufSize int) (*piece, error) {
+	w.count = w.from + n
+	name, f, err := w.openFile()
+	if err != nil {
+		return nil, err
+	}
+	return &piece{name: name, file: f, buf: bufio.NewWriterSize(f, bufSize)}, nil
+}
+
+// pieceBuffer is the size of the write buffer of a piece.
+const pieceBuffer = 64 * 1024
+
+// openFile creates the file for the current count and advances it.
+func (w *pieceWriter) openFile() (string, io.WriteCloser, error) {
 	if w.count-w.from >= intPow(int(w.base()), w.suffixLen) {
-		return errSuffixesExhausted
+		return "", nil, errSuffixesExhausted
 	}
 	name := w.nextName()
 	if fi, err := fs.Stat(w.rt.FS, w.rt.FsName(name)); err == nil && sameFile(fi, w.input) {
-		return &overwriteError{name: name}
+		return "", nil, &overwriteError{name: name}
 	}
 	f, err := output.Create(w.rt, w.ctx, name)
 	if err != nil {
-		return &writeError{name: name, err: err}
+		return "", nil, &writeError{name: name, err: err}
 	}
-	w.file = f
-	w.name = name
 	w.count++
-	return nil
+	return name, f, nil
 }
 
 // begin switches to the piece of the given number, which is relative to the
@@ -225,29 +282,18 @@ func (w *pieceWriter) write(data []byte) error {
 	if len(data) == 0 {
 		return nil
 	}
-	if w.file == nil {
+	if w.cur.file == nil {
 		if err := w.open(); err != nil {
 			return err
 		}
 	}
-	if _, err := w.file.Write(data); err != nil {
-		return &writeError{name: w.name, err: err}
-	}
-	return nil
+	return w.cur.write(data)
 }
 
 // close closes the current piece, if any, so the next write starts a new
 // one.
 func (w *pieceWriter) close() error {
-	if w.file == nil {
-		return nil
-	}
-	err := w.file.Close()
-	w.file = nil
-	if err != nil {
-		return &writeError{name: w.name, err: err}
-	}
-	return nil
+	return w.cur.close()
 }
 
 // splitLines writes pieces of at most n lines each.
@@ -350,231 +396,6 @@ func splitLineBytes(ctx context.Context, r io.Reader, w *pieceWriter, n int64) e
 		return readSide(err)
 	}
 	return w.close()
-}
-
-// chunkSpec is the parsed -n operand: n chunks, optionally emitting only
-// the k'th one, without splitting lines (l) or in a round-robin
-// distribution (r).
-type chunkSpec struct {
-	mode byte // 'b' for bytes, 'l' for lines, 'r' for round-robin
-	n    int64
-	k    int64 // 1-based, 0 for all chunks
-}
-
-// splitChunks splits the whole input into the -n chunks, writing the pieces
-// to files, or the selected chunk to the standard output when k is given.
-func (p *Prog) splitChunks(ctx context.Context, r io.Reader, w *pieceWriter, opts options) error {
-	data, lines, starts, err := readAll(ctx, r)
-	if err != nil {
-		return err
-	}
-	spec := *opts.chunks
-	switch spec.mode {
-	case 'r':
-		return p.roundRobin(ctx, w, lines, spec, opts.elide)
-	case 'l':
-		return p.lineChunks(ctx, w, data, lines, starts, spec, opts.elide)
-	default:
-		return p.byteChunks(ctx, w, data, spec, opts.elide)
-	}
-}
-
-// byteChunks splits the input into n byte ranges, the early ones one byte
-// longer when the size isn't a multiple of n.
-func (p *Prog) byteChunks(ctx context.Context, w *pieceWriter, data []byte, spec chunkSpec, elide bool) error {
-	total := int64(len(data))
-	base, rem := total/spec.n, total%spec.n
-	chunk := func(c int64) (int64, int64) {
-		start := c*base + min(c, rem)
-		size := base
-		if c < rem {
-			size++
-		}
-		return start, size
-	}
-	if spec.k > 0 {
-		start, size := chunk(spec.k - 1)
-		return p.writeStdout(ctx, data[start:start+size])
-	}
-	for i := int64(0); i < spec.n; i++ {
-		if err := w.begin(i); err != nil {
-			return err
-		}
-		start, size := chunk(i)
-		if size == 0 {
-			if !elide {
-				if err := w.create(); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-		if err := w.write(data[start : start+size]); err != nil {
-			return err
-		}
-	}
-	return w.close()
-}
-
-// lineChunks splits the input into n regions of approximately equal size,
-// each holding the lines which start inside it.
-func (p *Prog) lineChunks(ctx context.Context, w *pieceWriter, data []byte, lines [][]byte, starts []int, spec chunkSpec, elide bool) error {
-	// startLines[i] is the first line of region i: the first line which
-	// starts at or after the i'th size boundary.
-	startLines := make([]int, spec.n+1)
-	for i := range startLines {
-		bound := int64(len(data)) * int64(i) / spec.n
-		si := sortSearch(starts, bound)
-		// A boundary inside a line: the line belongs to the region the
-		// boundary opens.
-		if si < len(starts) && int64(starts[si]) < bound {
-			si++
-		}
-		startLines[i] = si
-	}
-	write := func(c, from, to int64) error {
-		if spec.k > 0 {
-			for i := from; i < to; i++ {
-				if err := p.writeStdout(ctx, lines[i]); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-		if err := w.begin(c); err != nil {
-			return err
-		}
-		if from == to {
-			if !elide {
-				if err := w.create(); err != nil {
-					return err
-				}
-			}
-			return w.close()
-		}
-		for i := from; i < to; i++ {
-			if err := w.write(lines[i]); err != nil {
-				return err
-			}
-		}
-		return w.close()
-	}
-	if spec.k > 0 {
-		return write(spec.k, int64(startLines[spec.k-1]), int64(startLines[spec.k]))
-	}
-	for i := int64(0); i < spec.n; i++ {
-		if err := write(i, int64(startLines[i]), int64(startLines[i+1])); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// roundRobin distributes the lines to the chunks round-robin: line i goes
-// to chunk i mod n.
-func (p *Prog) roundRobin(ctx context.Context, w *pieceWriter, lines [][]byte, spec chunkSpec, elide bool) error {
-	write := func(c int64) error {
-		if spec.k > 0 {
-			for i, line := range lines {
-				if int64(i)%spec.n == spec.k-1 {
-					if err := p.writeStdout(ctx, line); err != nil {
-						return err
-					}
-				}
-			}
-			return nil
-		}
-		if err := w.begin(c); err != nil {
-			return err
-		}
-		empty := true
-		for i, line := range lines {
-			if int64(i)%spec.n == c {
-				empty = false
-				if err := w.write(line); err != nil {
-					return err
-				}
-			}
-		}
-		if empty && !elide {
-			if err := w.create(); err != nil {
-				return err
-			}
-		}
-		return w.close()
-	}
-	if spec.k > 0 {
-		return write(spec.k)
-	}
-	for c := int64(0); c < spec.n; c++ {
-		if err := write(c); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// writeStdout writes data to the standard output, stopping when ctx is
-// done.
-func (p *Prog) writeStdout(ctx context.Context, data []byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if _, err := p.Stdout.Write(data); err != nil {
-		return &writeError{name: "-", err: err}
-	}
-	return nil
-}
-
-// readAll reads the whole input, returning its bytes, its lines with their
-// terminators, and the byte offset at which each line starts.
-func readAll(ctx context.Context, r io.Reader) (data []byte, lines [][]byte, starts []int, err error) {
-	buf := make([]byte, 32*1024)
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, nil, err
-		}
-		nr, rerr := r.Read(buf)
-		data = append(data, buf[:nr]...)
-		if rerr != nil {
-			if errors.Is(rerr, io.EOF) {
-				break
-			}
-			return nil, nil, nil, &readError{err: rerr}
-		}
-	}
-	if len(data) > 0 {
-		starts = append(starts, 0)
-		for i, b := range data {
-			if b == '\n' && i+1 < len(data) {
-				starts = append(starts, i+1)
-			}
-		}
-		lines = make([][]byte, len(starts))
-		for i, start := range starts {
-			end := len(data)
-			if i+1 < len(starts) {
-				end = starts[i+1]
-			}
-			lines[i] = data[start:end]
-		}
-	}
-	return data, lines, starts, nil
-}
-
-// sortSearch returns the smallest index at which v could be inserted into
-// the sorted slice without disordering it.
-func sortSearch(sorted []int, v int64) int {
-	i, j := 0, len(sorted)
-	for i < j {
-		h := int(uint(i+j) >> 1)
-		if int64(sorted[h]) < v {
-			i = h + 1
-		} else {
-			j = h
-		}
-	}
-	return i
 }
 
 // options holds the parsed command line options.

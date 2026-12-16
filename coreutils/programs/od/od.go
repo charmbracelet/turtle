@@ -2,19 +2,20 @@
 package od
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
-	"fmt"
+	"errors"
 	"io"
 	"math"
 	"math/big"
 	"strconv"
-	"strings"
 
 	"charm.land/turtle/coreutils"
 
 	"charm.land/turtle/coreutils/internal/input"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 )
@@ -55,66 +56,151 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	if len(files) == 0 {
 		files = []string{"-"}
 	}
-	// Without a count all the input is read, so endless input such as
-	// /dev/urandom only ends the read when a count bounds it.
-	limit := uint64(math.MaxUint64)
-	if opts.count >= 0 && opts.skip <= math.MaxUint64-uint64(opts.count) {
-		limit = opts.skip + uint64(opts.count)
+	var lay layout
+	if opts.stringMin < 0 {
+		var ok bool
+		if lay, ok = p.layout(opts); !ok {
+			return &coreutils.ExitError{Code: 1}
+		}
 	}
-	var data []byte
-	for _, name := range files {
-		if err := ctx.Err(); err != nil {
+	src := &inputs{rt: p.Runtime, ctx: ctx, names: files}
+	out := output.Stdout(p.Runtime, "od")
+	err = p.dump(ctx, src, out, opts, lay)
+	if cerr := src.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if ie, ok := errors.AsType[*inputError](err); ok {
+		out.Errorf("%s: %v", ie.name, patherr.Unwrap(ie.err))
+		err = &coreutils.ExitError{Code: 1}
+	} else if errors.Is(err, errSkip) {
+		out.Errorf("%v", err)
+		err = &coreutils.ExitError{Code: 1}
+	}
+	return out.Finish(1, err)
+}
+
+var errSkip = errors.New("cannot skip past end of combined input")
+
+// inputError is a failure to open, read or close the input named.
+type inputError struct {
+	name string
+	err  error
+}
+
+func (e *inputError) Error() string { return e.name + ": " + e.err.Error() }
+
+func (e *inputError) Unwrap() error { return e.err }
+
+// inputs reads the named inputs one after the other, opening each only
+// once the ones before it are exhausted.
+type inputs struct {
+	rt     *coreutils.Runtime
+	ctx    context.Context
+	names  []string
+	cur    io.ReadCloser
+	name   string
+	opened bool
+}
+
+func (in *inputs) Read(b []byte) (int, error) {
+	for {
+		if err := in.next(); err != nil {
+			return 0, err
+		}
+		n, err := in.cur.Read(b)
+		if err == io.EOF {
+			err = in.Close()
+			if err == nil && n == 0 {
+				continue
+			}
+		} else if err != nil {
+			if in.ctx.Err() == nil {
+				err = &inputError{in.name, err}
+			}
+			in.names = nil
+		}
+		return n, err
+	}
+}
+
+// next opens the next input when none is open, and returns io.EOF when
+// there's none left.
+func (in *inputs) next() error {
+	if in.cur != nil {
+		return nil
+	}
+	if len(in.names) == 0 {
+		return io.EOF
+	}
+	if err := in.ctx.Err(); err != nil {
+		return err
+	}
+	in.name, in.names = in.names[0], in.names[1:]
+	r, err := input.Open(in.rt, in.ctx, input.New(in.name))
+	if err != nil {
+		in.names = nil
+		return &inputError{in.name, err}
+	}
+	in.cur, in.opened = r, true
+	return nil
+}
+
+// skip skips n bytes of the inputs. Regular files are skipped by their size
+// and sought in, the way GNU does, and anything else is read through.
+func (in *inputs) skip(n uint64) error {
+	for n > 0 {
+		if err := in.next(); err == io.EOF {
+			return errSkip
+		} else if err != nil {
 			return err
 		}
-		if uint64(len(data)) >= limit {
-			break
-		}
-		r, err := input.Open(p.Runtime, ctx, input.New(name))
-		if err != nil {
-			stdopts.Errorf(p.Runtime, "od", "%s: %v", name, patherr.Unwrap(err))
-			return &coreutils.ExitError{Code: 1}
-		}
-		var src io.Reader = r
-		if remaining := limit - uint64(len(data)); remaining <= math.MaxInt64 {
-			src = io.LimitReader(r, int64(remaining))
-		}
-		part, readErr := io.ReadAll(src)
-		closeErr := r.Close()
-		if readErr != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
+		if f, size, ok := input.Regular(in.cur); ok {
+			if s, ok := f.(io.Seeker); ok {
+				if n >= uint64(size) {
+					n -= uint64(size)
+					if err := in.Close(); err != nil {
+						return err
+					}
+					continue
+				}
+				if _, err := s.Seek(int64(n), io.SeekStart); err != nil {
+					in.names = nil
+					return &inputError{in.name, err}
+				}
+				return nil
 			}
-			stdopts.Errorf(p.Runtime, "od", "%s: %v", name, patherr.Unwrap(readErr))
-			return &coreutils.ExitError{Code: 1}
 		}
-		if closeErr != nil {
-			stdopts.Errorf(p.Runtime, "od", "%s: %v", name, patherr.Unwrap(closeErr))
-			return &coreutils.ExitError{Code: 1}
-		}
-		data = append(data, part...)
-	}
-	if opts.skip > uint64(len(data)) {
-		stdopts.Errorf(p.Runtime, "od", "cannot skip past end of combined input")
-		return &coreutils.ExitError{Code: 1}
-	}
-	start := int(opts.skip)
-	data = data[start:]
-	// The strings mode counts a string cut by -N as terminated, so record
-	// whether the limit actually cuts the input short.
-	atLimit := false
-	if opts.count >= 0 {
-		atLimit = int64(len(data)) >= opts.count
-		if int64(len(data)) > opts.count {
-			data = data[:opts.count]
+		m, err := io.CopyN(io.Discard, in.cur, int64(min(n, math.MaxInt64)))
+		n -= uint64(m)
+		switch {
+		case err == io.EOF:
+			if err := in.Close(); err != nil {
+				return err
+			}
+		case err != nil:
+			in.names = nil
+			if in.ctx.Err() != nil {
+				return err
+			}
+			return &inputError{in.name, err}
 		}
 	}
-	err = p.dump(ctx, data, uint64(start), opts, atLimit)
+	return nil
+}
+
+// Close closes the input being read, if any.
+func (in *inputs) Close() error {
+	if in.cur == nil {
+		return nil
+	}
+	err := in.cur.Close()
+	in.cur = nil
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		stdopts.Errorf(p.Runtime, "od", "write error: %v", err)
-		return &coreutils.ExitError{Code: 1, Err: err}
+		in.names = nil
+		return &inputError{in.name, err}
 	}
 	return nil
 }
@@ -166,96 +252,145 @@ func traditionalOperands(operands []string, opts *options) []string {
 	return files
 }
 
-func (p *Prog) dump(ctx context.Context, data []byte, base uint64, opts options, atLimit bool) error {
+// dump writes the input of src from the offset of -j on, as much of it as
+// -N allows.
+func (p *Prog) dump(ctx context.Context, in *inputs, out *output.Writer, opts options, lay layout) error {
+	if err := in.skip(opts.skip); err != nil {
+		return err
+	}
+	var src io.Reader = in
+	if opts.count >= 0 {
+		src = io.LimitReader(src, opts.count)
+	}
+	r := bufio.NewReaderSize(src, 64*1024)
 	if opts.stringMin >= 0 {
-		return p.dumpStrings(ctx, data, base, opts, atLimit)
+		return p.dumpStrings(r, out, opts)
 	}
-	if len(data) == 0 {
-		return p.writeAddress(base, '\n', opts)
+	if _, err := r.Peek(1); err == io.EOF {
+		return p.writeAddress(out, opts.skip, '\n', opts)
+	} else if err != nil {
+		return p.endFailed(in, out, opts.skip, err, opts)
 	}
-	specs, blockSize, ok := p.layout(opts)
-	if !ok {
-		return &coreutils.ExitError{Code: 1}
-	}
-	var previous []byte
-	starred := false
-	for offset := 0; offset < len(data); offset += blockSize {
+	specs, blockSize := lay.specs, lay.blockSize
+	block, previous := make([]byte, blockSize), make([]byte, blockSize)
+	havePrevious, starred := false, false
+	var line []byte
+	offset := opts.skip
+	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		block := data[offset:min(offset+blockSize, len(data))]
-		nbytes := len(block)
-		if nbytes < blockSize {
-			padded := make([]byte, blockSize)
-			copy(padded, block)
-			block = padded
+		nbytes, err := io.ReadFull(r, block)
+		switch err {
+		case nil, io.ErrUnexpectedEOF:
+		case io.EOF:
+			return p.writeAddress(out, offset, '\n', opts)
+		default:
+			// The bytes read before a failing input are written first.
+			if nbytes == 0 {
+				return p.endFailed(in, out, offset, err, opts)
+			}
 		}
-		rows := make([]string, len(specs))
-		for i, sp := range specs {
-			rows[i] = renderType(block, nbytes, sp, opts.swap)
-		}
-		if !opts.all && nbytes == blockSize && previous != nil && bytes.Equal(previous, block) {
+		readErr := err
+		clear(block[nbytes:])
+		if !opts.all && nbytes == blockSize && havePrevious && bytes.Equal(previous, block) {
 			if !starred {
-				if _, err := fmt.Fprintln(p.Stdout, "*"); err != nil {
+				if _, err := out.WriteString("*\n"); err != nil {
 					return err
 				}
 				starred = true
 			}
+			offset += uint64(nbytes)
 			continue
 		}
-		previous, starred = block, false
-		lead := address(base+uint64(offset), 0, opts)
-		indent := strings.Repeat(" ", len(lead))
-		for i, row := range rows {
-			prefix := indent
-			if i == 0 {
-				prefix = lead
+		line = appendAddress(line[:0], offset, 0, opts)
+		lead := len(line)
+		for i, sp := range specs {
+			if i > 0 {
+				line = appendSpaces(line, lead)
 			}
-			if _, err := fmt.Fprintln(p.Stdout, prefix+row); err != nil {
-				return err
-			}
+			line = appendType(line, block, nbytes, sp, opts.swap)
+			line = append(line, '\n')
 		}
+		if _, err := out.Write(line); err != nil {
+			return err
+		}
+		if readErr != nil && readErr != io.ErrUnexpectedEOF {
+			return p.endFailed(in, out, offset+uint64(nbytes), readErr, opts)
+		}
+		previous, block = block, previous
+		havePrevious, starred = true, false
+		offset += uint64(nbytes)
 	}
-	return p.writeAddress(base+uint64(len(data)), '\n', opts)
+}
+
+// endFailed ends a dump cut short by err with the offset reached, as GNU
+// does unless no input was ever opened, and returns err.
+func (p *Prog) endFailed(in *inputs, out *output.Writer, offset uint64, err error, opts options) error {
+	if !in.opened || in.ctx.Err() != nil {
+		return err
+	}
+	if werr := p.writeAddress(out, offset, '\n', opts); werr != nil {
+		return werr
+	}
+	return err
 }
 
 // dumpStrings writes the NUL terminated strings of at least the number of
 // printable characters that -S asks for. A string cut short by -N counts as
 // terminated, one ended by the input does not.
-func (p *Prog) dumpStrings(ctx context.Context, data []byte, base uint64, opts options, atLimit bool) error {
-	for i := 0; i < len(data); {
-		if err := ctx.Err(); err != nil {
+func (p *Prog) dumpStrings(r *bufio.Reader, out *output.Writer, opts options) error {
+	var run, line []byte
+	offset, read := opts.skip, int64(0)
+	for {
+		c, err := r.ReadByte()
+		if err == io.EOF {
+			// The string reaches the end of the input: only -N ends it.
+			if len(run) > 0 && opts.count >= 0 && read >= opts.count && len(run) >= opts.stringMin {
+				_, err := writeString(out, line, offset-uint64(len(run)), run, opts)
+				return err
+			}
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-		start := i
-		for i < len(data) && isPrintable(data[i]) {
-			i++
-		}
-		terminated := i < len(data) && data[i] == 0
-		if i == len(data) && atLimit {
-			terminated = true
-		}
-		if !terminated || i-start < opts.stringMin {
-			if i < len(data) {
-				i++ // step over the byte which ended the string
-			}
+		read++
+		if isPrintable(c) {
+			run = append(run, c)
+			offset++
 			continue
 		}
-		if err := p.writeAddress(base+uint64(start), ' ', opts); err != nil {
-			return err
+		if c == 0 && len(run) >= opts.stringMin {
+			if line, err = writeString(out, line, offset-uint64(len(run)), run, opts); err != nil {
+				return err
+			}
 		}
-		if _, err := fmt.Fprintln(p.Stdout, escapeString(data[start:i])); err != nil {
-			return err
-		}
-		i++
+		run = run[:0]
+		offset++
 	}
-	return nil
 }
 
-// layout returns the output types of opts with the width GNU aligns their
-// fields to, and the number of input bytes each output line covers. It
-// reports whether the widths fit at all.
-func (p *Prog) layout(opts options) ([]spec, int, bool) {
+// writeString writes a string of the -S output, formatted in line, which
+// it returns for reuse.
+func writeString(out *output.Writer, line []byte, offset uint64, s []byte, opts options) ([]byte, error) {
+	line = appendAddress(line[:0], offset, ' ', opts)
+	line = append(line, s...)
+	line = append(line, '\n')
+	_, err := out.Write(line)
+	return line, err
+}
+
+// layout is the output types with the width GNU aligns their fields to, and
+// the number of input bytes each output line covers.
+type layout struct {
+	specs     []spec
+	blockSize int
+}
+
+// layout returns the layout of the output types of opts. It reports whether
+// the widths fit at all.
+func (p *Prog) layout(opts options) (layout, bool) {
 	lcm := 1
 	for _, typ := range opts.types {
 		lcm = lcmInt(lcm, typ.size)
@@ -276,7 +411,7 @@ func (p *Prog) layout(opts options) ([]spec, int, bool) {
 		fields := blockSize / typ.size
 		if fields-1 > 0 && fields-1 > math.MaxInt/(fields-1) {
 			stdopts.Errorf(p.Runtime, "od", "width %d is too large", opts.width)
-			return nil, 0, false
+			return layout{}, false
 		}
 		specs[i] = spec{outputType: typ, width: fieldWidth(typ)}
 		if w := (specs[i].width + 1) * fields; w > lineWidth {
@@ -286,7 +421,7 @@ func (p *Prog) layout(opts options) ([]spec, int, bool) {
 	for i, sp := range specs {
 		specs[i].pad = lineWidth - sp.width*(blockSize/sp.size)
 	}
-	return specs, blockSize, true
+	return layout{specs: specs, blockSize: blockSize}, true
 }
 
 func lcmInt(a, b int) int {
@@ -346,73 +481,114 @@ func padAt(fields, i, pad int) int {
 	return pad/fields*i + pad%fields*i/fields
 }
 
-// renderType renders the first nbytes bytes of block as one output line of
-// the type sp. The bytes beyond them only pad the units which would
+// appendType appends the first nbytes bytes of block as one output line
+// of the type sp. The bytes beyond them only pad the units which would
 // otherwise be partial, the way zero bytes extend the last input line.
-func renderType(block []byte, nbytes int, sp spec, swap bool) string {
+func appendType(dst, block []byte, nbytes int, sp spec, swap bool) []byte {
 	fields := len(block) / sp.size
 	blank := (len(block) - nbytes) / sp.size
-	var row strings.Builder
 	remaining := sp.pad
+	var swapped [16]byte
 	for i := fields; blank < i; i-- {
 		next := padAt(fields, i-1, sp.pad)
 		unit := block[(fields-i)*sp.size : (fields-i+1)*sp.size]
 		if swap && sp.size > 1 {
-			unit = reverseBytes(unit)
+			for k := range unit {
+				swapped[k] = unit[len(unit)-1-k]
+			}
+			unit = swapped[:len(unit)]
 		}
-		fmt.Fprintf(&row, "%*s", remaining-next+sp.width, renderUnit(unit, sp.outputType))
+		start := len(dst)
+		dst = appendUnit(dst, unit, sp.outputType)
+		dst = alignRight(dst, start, remaining-next+sp.width)
 		remaining = next
 	}
 	if sp.z {
-		row.WriteString(strings.Repeat(" ", blank*sp.width+padAt(fields, blank, sp.pad)))
-		row.WriteString("  >")
+		dst = appendSpaces(dst, blank*sp.width+padAt(fields, blank, sp.pad))
+		dst = append(dst, "  >"...)
 		for _, c := range block[:nbytes] {
 			if isPrintable(c) {
-				row.WriteByte(c)
+				dst = append(dst, c)
 			} else {
-				row.WriteByte('.')
+				dst = append(dst, '.')
 			}
 		}
-		row.WriteByte('<')
+		dst = append(dst, '<')
 	}
-	return row.String()
+	return dst
 }
 
-func renderUnit(b []byte, typ outputType) string {
+// alignRight pads dst[start:] with leading spaces to width columns.
+func alignRight(dst []byte, start, width int) []byte {
+	n := len(dst) - start
+	if n >= width {
+		return dst
+	}
+	dst = appendSpaces(dst, width-n)
+	copy(dst[start+width-n:], dst[start:start+n])
+	for k := start; k < start+width-n; k++ {
+		dst[k] = ' '
+	}
+	return dst
+}
+
+func appendSpaces(dst []byte, n int) []byte {
+	for range n {
+		dst = append(dst, ' ')
+	}
+	return dst
+}
+
+// appendUint appends v in base, zero padded to width digits.
+func appendUint(dst []byte, v uint64, base, width int) []byte {
+	start := len(dst)
+	dst = strconv.AppendUint(dst, v, base)
+	if n := len(dst) - start; n < width {
+		dst = alignRight(dst, start, width)
+		for k := start; k < start+width-n; k++ {
+			dst[k] = '0'
+		}
+	}
+	return dst
+}
+
+func appendUnit(dst, b []byte, typ outputType) []byte {
 	switch typ.kind {
 	case 'c':
-		return renderCharacter(b[0])
+		return appendCharacter(dst, b[0])
 	case 'a':
-		return namedCharacter(b[0] & 0x7f)
+		return append(dst, namedCharacter(b[0]&0x7f)...)
 	}
 	if typ.size == 16 {
-		return formatLongDouble(b)
+		return append(dst, formatLongDouble(b)...)
 	}
-	value := binary.LittleEndian.Uint64(pad8(b))
+	var padded [8]byte
+	copy(padded[:], b)
+	value := binary.LittleEndian.Uint64(padded[:])
 	switch typ.kind {
 	case 'o':
-		return fmt.Sprintf("%0*o", fieldWidth(typ), value)
+		return appendUint(dst, value, 8, fieldWidth(typ))
 	case 'x':
-		return fmt.Sprintf("%0*x", fieldWidth(typ), value)
+		return appendUint(dst, value, 16, fieldWidth(typ))
 	case 'u':
-		return strconv.FormatUint(value, 10)
+		return strconv.AppendUint(dst, value, 10)
 	case 'd':
 		bits := uint(len(b) * 8)
 		if bits < 64 && value&(uint64(1)<<(bits-1)) != 0 {
 			value |= ^uint64(0) << bits
 		}
-		return strconv.FormatInt(int64(value), 10)
+		return strconv.AppendInt(dst, int64(value), 10)
 	default: // 'f'
 		switch len(b) {
 		case 2:
 			if typ.bfloat {
-				return formatFloat(float64(math.Float32frombits(uint32(value)<<16)), 32, 6)
+				return append(dst, formatFloat(float64(math.Float32frombits(uint32(value)<<16)), 32, 6)...)
 			}
-			return formatFloat(halfFloat(uint16(value)), 32, 6)
+			return append(dst, formatFloat(halfFloat(uint16(value)), 32, 6)...)
 		case 4:
-			return formatFloat(float64(math.Float32frombits(uint32(value))), 32, 6)
+			return append(dst, formatFloat(float64(math.Float32frombits(uint32(value))), 32, 6)...)
 		default:
-			return formatFloat(math.Float64frombits(value), 64, 15)
+			return append(dst, formatFloat(math.Float64frombits(value), 64, 15)...)
 		}
 	}
 }
@@ -500,47 +676,33 @@ func formatPrecise(mant uint64, exp int) string {
 	return f.Text('g', 25)
 }
 
-func pad8(b []byte) []byte {
-	var padded [8]byte
-	copy(padded[:], b)
-	return padded[:]
-}
-
-func reverseBytes(b []byte) []byte {
-	out := make([]byte, len(b))
-	for i := range b {
-		out[i] = b[len(b)-1-i]
-	}
-	return out
-}
-
-// address renders a file offset as od writes it: in the radix of -A, or
-// not at all with -A n, with the pseudo address of --traditional in
-// parentheses, and the byte c after it when c is not zero.
-func address(offset uint64, c byte, opts options) string {
+// appendAddress appends a file offset as od writes it: in the radix of
+// -A, or not at all with -A n, with the pseudo address of --traditional in
+// parentheses, and the byte c after it when c is not zero and the address
+// is not empty.
+func appendAddress(dst []byte, offset uint64, c byte, opts options) []byte {
 	if opts.address == 'n' && !opts.labelSet {
-		return ""
+		return dst
 	}
 	base := opts.address
 	if base == 'n' {
 		base = 'o' // GNU writes the pseudo address alone, in octal
 	}
-	var b strings.Builder
 	if opts.address != 'n' {
-		b.WriteString(formatAddress(offset, opts.address))
+		dst = appendOffset(dst, offset, opts.address)
 	}
 	if opts.labelSet {
 		if opts.address != 'n' {
-			b.WriteByte(' ')
+			dst = append(dst, ' ')
 		}
-		b.WriteString("(")
-		b.WriteString(formatAddress(uint64(int64(offset)+opts.pseudoOffset()), base))
-		b.WriteString(")")
+		dst = append(dst, '(')
+		dst = appendOffset(dst, uint64(int64(offset)+opts.pseudoOffset()), base)
+		dst = append(dst, ')')
 	}
 	if c != 0 {
-		b.WriteByte(c)
+		dst = append(dst, c)
 	}
-	return b.String()
+	return dst
 }
 
 // pseudoOffset returns the distance from a file offset to the pseudo
@@ -551,23 +713,23 @@ func (opts options) pseudoOffset() int64 {
 
 // writeAddress writes a file offset, with the byte c after it, unless the
 // output has no addresses at all.
-func (p *Prog) writeAddress(offset uint64, c byte, opts options) error {
-	if s := address(offset, c, opts); s != "" {
-		if _, err := io.WriteString(p.Stdout, s); err != nil {
+func (p *Prog) writeAddress(out *output.Writer, offset uint64, c byte, opts options) error {
+	if b := appendAddress(nil, offset, c, opts); len(b) > 0 {
+		if _, err := out.Write(b); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func formatAddress(offset uint64, base byte) string {
+func appendOffset(dst []byte, offset uint64, base byte) []byte {
 	switch base {
 	case 'd':
-		return fmt.Sprintf("%07d", offset)
+		return appendUint(dst, offset, 10, 7)
 	case 'x':
-		return fmt.Sprintf("%06x", offset)
+		return appendUint(dst, offset, 16, 6)
 	default:
-		return fmt.Sprintf("%07o", offset)
+		return appendUint(dst, offset, 8, 7)
 	}
 }
 
@@ -575,59 +737,20 @@ func isPrintable(c byte) bool {
 	return c >= 0x20 && c <= 0x7e
 }
 
-func renderCharacter(b byte) string {
-	switch b {
-	case 0:
-		return "\\0"
-	case '\\':
-		return "\\\\"
-	case '\a':
-		return "\\a"
-	case '\b':
-		return "\\b"
-	case '\f':
-		return "\\f"
-	case '\n':
-		return "\\n"
-	case '\r':
-		return "\\r"
-	case '\t':
-		return "\\t"
-	case '\v':
-		return "\\v"
-	default:
-		if isPrintable(b) {
-			return string(b)
-		}
-		return fmt.Sprintf("%03o", b)
-	}
+var characterEscapes = [256]string{
+	0: "\\0", '\\': "\\\\", '\a': "\\a", '\b': "\\b", '\f': "\\f",
+	'\n': "\\n", '\r': "\\r", '\t': "\\t", '\v': "\\v",
 }
 
-// escapeString renders the characters of a string of the -S output, with
-// the backslash escapes the C language has for them.
-func escapeString(b []byte) string {
-	var out strings.Builder
-	for _, c := range b {
-		switch c {
-		case '\a':
-			out.WriteString("\\a")
-		case '\b':
-			out.WriteString("\\b")
-		case '\f':
-			out.WriteString("\\f")
-		case '\n':
-			out.WriteString("\\n")
-		case '\r':
-			out.WriteString("\\r")
-		case '\t':
-			out.WriteString("\\t")
-		case '\v':
-			out.WriteString("\\v")
-		default:
-			out.WriteByte(c)
-		}
+func appendCharacter(dst []byte, b byte) []byte {
+	switch {
+	case characterEscapes[b] != "":
+		return append(dst, characterEscapes[b]...)
+	case isPrintable(b):
+		return append(dst, b)
+	default:
+		return appendUint(dst, uint64(b), 8, 3)
 	}
-	return out.String()
 }
 
 var characterNames = [...]string{
