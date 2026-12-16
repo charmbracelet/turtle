@@ -1,6 +1,7 @@
 package textutil
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"runtime"
@@ -72,7 +73,7 @@ func TestSkipChars(t *testing.T) {
 	}
 }
 
-func TestFields(t *testing.T) {
+func TestAppendFields(t *testing.T) {
 	tests := []struct {
 		name string
 		line string
@@ -97,14 +98,65 @@ func TestFields(t *testing.T) {
 			if test.sep != "" {
 				sep = []byte(test.sep)
 			}
-			got := Fields([]byte(test.line), sep)
+			got := AppendFields(nil, []byte(test.line), sep)
 			if len(got) != len(test.want) {
-				t.Fatalf("Fields(%q, %q) = %v, want %v", test.line, test.sep, got, test.want)
+				t.Fatalf("AppendFields(%q, %q) = %v, want %v", test.line, test.sep, got, test.want)
 			}
 			for i := range got {
 				if string(got[i]) != test.want[i] {
-					t.Errorf("Fields(%q, %q)[%d] = %q, want %q", test.line, test.sep, i, got[i], test.want[i])
+					t.Errorf("AppendFields(%q, %q)[%d] = %q, want %q", test.line, test.sep, i, got[i], test.want[i])
 				}
+			}
+		})
+	}
+}
+
+func TestField(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+		n    int
+		sep  string
+		want string
+		none bool
+	}{
+		{name: "the first blank field", line: "  a  b", n: 1, want: "a"},
+		{name: "a later blank field", line: "a \tb c", n: 3, want: "c"},
+		{name: "a missing blank field", line: "a b", n: 3, none: true},
+		{name: "an empty line has no blank field", line: "", n: 1, none: true},
+		{name: "a blank line has no blank field", line: " \t ", n: 1, none: true},
+		{name: "field zero", line: "a b", n: 0, none: true},
+		{name: "an empty first field", line: ":a", n: 1, sep: ":", want: ""},
+		{name: "consecutive separators", line: "a::b", n: 2, sep: ":", want: ""},
+		{name: "past consecutive separators", line: "a::b", n: 3, sep: ":", want: "b"},
+		{name: "a trailing empty field", line: "a:", n: 2, sep: ":", want: ""},
+		{name: "a missing separated field", line: "a:b", n: 3, sep: ":", none: true},
+		{name: "an empty line has one empty field", line: "", n: 1, sep: ":", want: ""},
+		{name: "a multibyte separator", line: "a·b·c", n: 2, sep: "·", want: "b"},
+		{name: "blanks with a separator", line: " a :b", n: 1, sep: ":", want: " a "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sep []byte
+			if tt.sep != "" {
+				sep = []byte(tt.sep)
+			}
+			got := Field([]byte(tt.line), tt.n, sep)
+			if tt.none {
+				if got != nil {
+					t.Errorf("Field() = %q, want none", got)
+				}
+			} else if got == nil || string(got) != tt.want {
+				t.Errorf("Field() = %q, want %q", got, tt.want)
+			}
+			// The nth of all the fields is the same field.
+			fields := AppendFields(nil, []byte(tt.line), sep)
+			var nth []byte
+			if tt.n >= 1 && tt.n <= len(fields) {
+				nth = fields[tt.n-1]
+			}
+			if !bytes.Equal(nth, got) {
+				t.Errorf("AppendFields()[%d] = %q, want %q", tt.n-1, nth, got)
 			}
 		})
 	}

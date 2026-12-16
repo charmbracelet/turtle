@@ -79,53 +79,70 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		stdopts.Errorf(p.Runtime, "uniq", "%s: %v", outName, patherr.Unwrap(err))
 		return &coreutils.ExitError{Code: 1}
 	}
-
-	if err := p.uniq(ctx, r, out, opts); err != nil {
-		var writeErr *writeError
-		switch {
-		case errors.As(err, &writeErr):
-			stdopts.Errorf(p.Runtime, "uniq", "write error: %v", writeErr.err)
-			return &coreutils.ExitError{Code: 1, Err: writeErr.err}
-		case ctx.Err() != nil:
-			return ctx.Err()
-		default:
-			stdopts.Errorf(p.Runtime, "uniq", "%s: %v", in.Label(), patherr.Unwrap(err))
-			return &coreutils.ExitError{Code: 1}
-		}
+	err = p.run(ctx, r, in, out, opts)
+	if cerr := out.Close(); err == nil && cerr != nil {
+		err = asWriteError(cerr)
 	}
-	return nil
+	return out.Finish(1, err)
+}
+
+// run filters the input to out, reporting its read errors, and returning
+// write errors unreported.
+func (p *Prog) run(ctx context.Context, r io.Reader, in input.Input, out *output.Writer, opts options) error {
+	err := p.uniq(ctx, r, out, opts)
+	switch {
+	case err == nil, errors.As(err, new(*output.WriteError)):
+		return err
+	case ctx.Err() != nil:
+		return ctx.Err()
+	}
+	out.Errorf("%s: %v", in.Label(), patherr.Unwrap(err))
+	return &coreutils.ExitError{Code: 1}
+}
+
+// asWriteError makes the error closing the output file a write error, as
+// the close of the standard output is for GNU uniq.
+func asWriteError(err error) error {
+	if errors.As(err, new(*output.WriteError)) {
+		return err
+	}
+	return &output.WriteError{Err: patherr.Unwrap(err)}
 }
 
 // uniq copies the groups of adjacent equal items of r to out, as the options
-// demand. Items are delimited by the byte the options pick.
-func (p *Prog) uniq(ctx context.Context, r io.Reader, out io.Writer, opts options) error {
+// demand. Items are delimited by the byte the options pick. Only the first
+// item of a group is kept, along with the count of items: -D writes the
+// others as they come.
+func (p *Prog) uniq(ctx context.Context, r io.Reader, out *output.Writer, opts options) error {
 	delim := textutil.Delim(opts.zeroTerm)
 	term := []byte{delim}
 	var (
-		group    [][]byte
-		prevKey  []byte
-		havePrev bool
+		// Each hands out a fresh slice per item, so first and prevKey
+		// stay valid without copying.
+		first   []byte
+		prevKey []byte
+		count   int
 	)
 	w := groupWriter{out: out, opts: opts}
 	err := textutil.Each(ctx, r, delim, func(rec []byte) error {
 		key := opts.key(bytes.TrimSuffix(rec, term))
-		if havePrev && bytes.Equal(prevKey, key) {
-			group = append(group, rec)
-			return nil
+		if count > 0 && bytes.Equal(prevKey, key) {
+			count++
+			return w.repeat(first, rec, count)
 		}
-		if havePrev {
-			if err := w.write(group); err != nil {
+		if count > 0 {
+			if err := w.end(first, count); err != nil {
 				return err
 			}
 		}
-		group, prevKey, havePrev = [][]byte{rec}, key, true
+		first, prevKey, count = rec, key, 1
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	if havePrev {
-		return w.write(group)
+	if count > 0 {
+		return w.end(first, count)
 	}
 	return nil
 }
@@ -134,50 +151,48 @@ func (p *Prog) uniq(ctx context.Context, r io.Reader, out io.Writer, opts option
 // options demand. It remembers whether a group was already written, to
 // separate the ones -D delimits.
 type groupWriter struct {
-	out   io.Writer
+	out   *output.Writer
 	opts  options
 	wrote bool
+	buf   []byte
 }
 
-// write writes a group of count equal items, as the options demand.
-func (w *groupWriter) write(group [][]byte) error {
-	count := len(group)
-	if w.opts.uniqueOnly && count > 1 || w.opts.repeatedOnly && count == 1 {
+// repeat handles the count-th item of a group, rec, whose first item is
+// first. With -D, the group is delimited and written from its second item
+// on, as the items arrive.
+func (w *groupWriter) repeat(first, rec []byte, count int) error {
+	if !w.opts.allRepeated {
 		return nil
 	}
-	if w.opts.allRepeated {
-		return w.writeRepeated(group)
+	if count == 2 {
+		if w.opts.delimit == delimitPrepend || w.opts.delimit == delimitSeparate && w.wrote {
+			if err := w.out.WriteByte(textutil.Delim(w.opts.zeroTerm)); err != nil {
+				return err
+			}
+		}
+		w.wrote = true
+		if _, err := w.out.Write(first); err != nil {
+			return err
+		}
+	}
+	_, err := w.out.Write(rec)
+	return err
+}
+
+// end writes a finished group of count equal items, as the options demand.
+// The groups -D selects were written already.
+func (w *groupWriter) end(first []byte, count int) error {
+	if w.opts.allRepeated || w.opts.uniqueOnly && count > 1 || w.opts.repeatedOnly && count == 1 {
+		return nil
 	}
 	if w.opts.count {
-		if _, err := fmt.Fprintf(w.out, "%7d ", count); err != nil {
-			return &writeError{err: err}
+		w.buf = fmt.Appendf(w.buf[:0], "%7d ", count)
+		if _, err := w.out.Write(w.buf); err != nil {
+			return err
 		}
 	}
-	if _, err := w.out.Write(group[0]); err != nil {
-		return &writeError{err: err}
-	}
-	return nil
-}
-
-// writeRepeated writes every item of a group of repeated ones, delimited as
-// the delimit method of the -D option asks. Groups of a single item are
-// discarded.
-func (w *groupWriter) writeRepeated(group [][]byte) error {
-	if len(group) == 1 {
-		return nil
-	}
-	if w.opts.delimit == delimitPrepend || w.opts.delimit == delimitSeparate && w.wrote {
-		if _, err := w.out.Write([]byte{textutil.Delim(w.opts.zeroTerm)}); err != nil {
-			return &writeError{err: err}
-		}
-	}
-	for _, item := range group {
-		if _, err := w.out.Write(item); err != nil {
-			return &writeError{err: err}
-		}
-	}
-	w.wrote = true
-	return nil
+	_, err := w.out.Write(first)
+	return err
 }
 
 // key returns the part of the line which takes part in comparisons: the line
@@ -236,13 +251,17 @@ func limitChars(s []byte, n int) []byte {
 	return s[:i]
 }
 
-// openOutput returns a writer for the output operand. An empty name or "-"
-// mean the standard output.
-func (p *Prog) openOutput(ctx context.Context, name string) (io.Writer, error) {
+// openOutput returns the buffered output operand, which must be closed. An
+// empty name or "-" mean the standard output.
+func (p *Prog) openOutput(ctx context.Context, name string) (*output.Writer, error) {
 	if name == "" || name == "-" {
-		return p.Stdout, nil
+		return output.Stdout(p.Runtime, "uniq"), nil
 	}
-	return output.Create(p.Runtime, ctx, name)
+	f, err := output.Create(p.Runtime, ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return output.Open(p.Runtime, "uniq", f), nil
 }
 
 // options holds the parsed command line options.
@@ -410,21 +429,6 @@ func parseSkip(s string, what string) (int, error) {
 		return 0, fmt.Errorf("invalid number of %s: '%s'", what, s)
 	}
 	return n, nil
-}
-
-// writeError marks an error as coming from writing to the output.
-type writeError struct {
-	err error
-}
-
-// Error implements the error interface.
-func (e *writeError) Error() string {
-	return e.err.Error()
-}
-
-// Unwrap implements the interface to make writeError unwrapable.
-func (e *writeError) Unwrap() error {
-	return e.err
 }
 
 var _ coreutils.Program = (*Prog)(nil)

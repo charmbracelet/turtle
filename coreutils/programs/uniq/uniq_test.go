@@ -718,6 +718,50 @@ func TestRunWriteError(t *testing.T) {
 	}
 }
 
+func TestRunOutputFileErrors(t *testing.T) {
+	tests := []testutil.Case{
+		{
+			Name:     "a failed write to the output file",
+			Stdin:    strings.NewReader("a\na\n"),
+			FS:       testutil.FailWriteFS{FS: fsx.MemoryFS{}, Err: errors.New("write failed")},
+			Args:     []string{"-", "out.txt"},
+			WantErr:  "uniq: write error: write failed\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "a failed close of the output file",
+			Stdin:    strings.NewReader("a\na\n"),
+			FS:       closeFailFS{fsx.MemoryFS{}},
+			Args:     []string{"-", "out.txt"},
+			WantErr:  "uniq: write error: close failed\n",
+			WantExit: 1,
+		},
+	}
+
+	testutil.Run(t, New, tests)
+}
+
+// closeFailFS fails the close of every file it opens for writing.
+type closeFailFS struct {
+	fsx.MemoryFS
+}
+
+func (m closeFailFS) OpenFile(name string, flag int, perm fs.FileMode) (fsx.File, error) {
+	f, err := m.MemoryFS.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return closeFailFile{f}, nil
+}
+
+type closeFailFile struct {
+	fsx.File
+}
+
+func (closeFailFile) Close() error {
+	return errors.New("close failed")
+}
+
 func TestRunContext(t *testing.T) {
 	t.Run("cancelled before running", func(t *testing.T) {
 		testutil.Cancelled(t, New, strings.NewReader("hello\n"), nil)
@@ -730,4 +774,66 @@ func TestRunContext(t *testing.T) {
 
 func TestHelpVersion(t *testing.T) {
 	testutil.HelpVersion(t, New, "uniq", usage)
+}
+
+func TestRunLargeGroups(t *testing.T) {
+	many := strings.Repeat("a\n", 100000)
+	tests := []testutil.Case{
+		{
+			Name:  "D writes every line of a long group",
+			Stdin: strings.NewReader(many + "b\n"),
+			Args:  []string{"-D"},
+			Want:  many,
+		},
+		{
+			Name:  "D keeps each line as it came when ignoring case",
+			Stdin: strings.NewReader("x\nA\na\nA\ny\n"),
+			Args:  []string{"-D", "-i"},
+			Want:  "A\na\nA\n",
+		},
+		{
+			Name:  "D separates long groups",
+			Stdin: strings.NewReader(strings.Repeat("a\n", 3000) + "u\n" + strings.Repeat("b\n", 3000)),
+			Args:  []string{"--all-repeated=separate"},
+			Want:  strings.Repeat("a\n", 3000) + "\n" + strings.Repeat("b\n", 3000),
+		},
+		{
+			Name:  "D prepends to long groups",
+			Stdin: strings.NewReader("u\n" + strings.Repeat("a\n", 3000) + "v\nw\nw\n"),
+			Args:  []string{"--all-repeated=prepend"},
+			Want:  "\n" + strings.Repeat("a\n", 3000) + "\nw\nw\n",
+		},
+		{
+			Name:  "D separates groups with NULs",
+			Stdin: strings.NewReader("a\x00a\x00b\x00c\x00c\x00c\x00"),
+			Args:  []string{"-z", "--all-repeated=separate"},
+			Want:  "a\x00a\x00\x00c\x00c\x00c\x00",
+		},
+		{
+			Name:  "d writes the first line of a long group",
+			Stdin: strings.NewReader("ab 1\n" + strings.Repeat("ab 2\n", 5000)),
+			Args:  []string{"-d", "-w", "2"},
+			Want:  "ab 1\n",
+		},
+		{
+			Name:  "a count filling the width",
+			Stdin: strings.NewReader(strings.Repeat("a\n", 1234567) + "b"),
+			Args:  []string{"-c"},
+			Want:  "1234567 a\n      1 b",
+		},
+		{
+			Name:  "a count past the width",
+			Stdin: strings.NewReader(strings.Repeat("a\n", 12345678)),
+			Args:  []string{"-c"},
+			Want:  "12345678 a\n",
+		},
+		{
+			Name:  "counts of NUL-terminated items",
+			Stdin: strings.NewReader("a\x00a\x00b\x00"),
+			Args:  []string{"-c", "-z"},
+			Want:  "      2 a\x00      1 b\x00",
+		},
+	}
+
+	testutil.Run(t, New, tests)
 }

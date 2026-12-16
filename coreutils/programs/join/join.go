@@ -10,6 +10,7 @@ package join
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
 	"charm.land/turtle/coreutils/internal/numparse"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/textutil"
@@ -66,25 +68,44 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		stdopts.Errorf(p.Runtime, "join", "%s: %v", operands[1], patherr.Unwrap(err))
 		return &coreutils.ExitError{Code: 1}
 	}
-	err = p.joinFiles(ctx, file{name: operands[0], r: newLineReader(r1)}, file{name: operands[1], r: newLineReader(r2)}, opts)
+	out := output.Stdout(p.Runtime, "join")
+	j := &joiner{out: out, opts: opts}
+	f1 := file{name: operands[0], r: newLineReader(r1), key: opts.key1, sep: opts.sep}
+	f2 := file{name: operands[1], r: newLineReader(r2), key: opts.key2, sep: opts.sep}
+	err = j.joinFiles(ctx, &f1, &f2)
 	for _, closeErr := range []error{r1.Close(), r2.Close()} {
 		if err == nil {
 			err = closeErr
 		}
 	}
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		stdopts.Errorf(p.Runtime, "join", "%v", patherr.Unwrap(err))
-		return &coreutils.ExitError{Code: 1, Err: err}
+	return out.Finish(1, p.report(ctx, out, err))
+}
+
+// report reports the error a join ended with, returning write errors
+// unreported.
+func (p *Prog) report(ctx context.Context, out *output.Writer, err error) error {
+	switch {
+	case err == nil, errors.As(err, new(*output.WriteError)):
+		return err
+	case ctx.Err() != nil:
+		return ctx.Err()
 	}
-	return nil
+	out.Errorf("%v", patherr.Unwrap(err))
+	return &coreutils.ExitError{Code: 1, Err: err}
+}
+
+// joiner writes the joined lines, reusing its buffers from line to line.
+type joiner struct {
+	out    *output.Writer
+	opts   options
+	buf    []byte
+	fields [2][][]byte
 }
 
 // joinFiles merges the files on their join fields, writing the pairs with
 // equal fields, and the unpaired lines the options select.
-func (p *Prog) joinFiles(ctx context.Context, f1, f2 file, opts options) error {
+func (j *joiner) joinFiles(ctx context.Context, f1, f2 *file) error {
+	opts := j.opts
 	line1, ok1, err := f1.next()
 	if err != nil {
 		return f1.wrap(err)
@@ -97,10 +118,10 @@ func (p *Prog) joinFiles(ctx context.Context, f1, f2 file, opts options) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		switch compareFields(field(line1, opts.key1, opts.sep), field(line2, opts.key2, opts.sep), opts.ignoreCase) {
+		switch compareFields(line1.key, line2.key, opts.ignoreCase) {
 		case -1:
 			if opts.unpaired1 {
-				if err := p.writeLine(line1, nil, opts); err != nil {
+				if err := j.writeLine(&line1, nil); err != nil {
 					return err
 				}
 			}
@@ -109,7 +130,7 @@ func (p *Prog) joinFiles(ctx context.Context, f1, f2 file, opts options) error {
 			}
 		case 1:
 			if opts.unpaired2 {
-				if err := p.writeLine(nil, line2, opts); err != nil {
+				if err := j.writeLine(nil, &line2); err != nil {
 					return err
 				}
 			}
@@ -117,12 +138,12 @@ func (p *Prog) joinFiles(ctx context.Context, f1, f2 file, opts options) error {
 				return f2.wrap(err)
 			}
 		default:
-			group1, err := f1.group(line1, opts.key1, opts.sep, opts.ignoreCase)
+			group1, err := f1.group(line1, opts.ignoreCase)
 			if err != nil {
 				return f1.wrap(err)
 			}
 			line1, ok1 = f1.line, f1.ok
-			group2, err := f2.group(line2, opts.key2, opts.sep, opts.ignoreCase)
+			group2, err := f2.group(line2, opts.ignoreCase)
 			if err != nil {
 				return f2.wrap(err)
 			}
@@ -131,12 +152,12 @@ func (p *Prog) joinFiles(ctx context.Context, f1, f2 file, opts options) error {
 				// The combinations of the groups are written without
 				// reading anything, so the context is checked as they
 				// are emitted.
-				for _, l1 := range group1 {
-					for _, l2 := range group2 {
+				for i := range group1 {
+					for k := range group2 {
 						if err := ctx.Err(); err != nil {
 							return err
 						}
-						if err := p.writeLine(l1, l2, opts); err != nil {
+						if err := j.writeLine(&group1[i], &group2[k]); err != nil {
 							return err
 						}
 					}
@@ -152,7 +173,7 @@ func (p *Prog) joinFiles(ctx context.Context, f1, f2 file, opts options) error {
 			return err
 		}
 		if opts.unpaired1 {
-			if err := p.writeLine(line1, nil, opts); err != nil {
+			if err := j.writeLine(&line1, nil); err != nil {
 				return err
 			}
 		}
@@ -165,7 +186,7 @@ func (p *Prog) joinFiles(ctx context.Context, f1, f2 file, opts options) error {
 			return err
 		}
 		if opts.unpaired2 {
-			if err := p.writeLine(nil, line2, opts); err != nil {
+			if err := j.writeLine(nil, &line2); err != nil {
 				return err
 			}
 		}
@@ -178,25 +199,30 @@ func (p *Prog) joinFiles(ctx context.Context, f1, f2 file, opts options) error {
 
 // writeLine writes the join of the two lines, either of which can be nil
 // when the other is unpaired.
-func (p *Prog) writeLine(line1, line2 []byte, opts options) error {
-	var out []byte
+func (j *joiner) writeLine(line1, line2 *record) error {
+	opts := j.opts
+	sep := opts.outputSep()
+	out := j.buf[:0]
+	var key []byte
+	if line1 != nil {
+		key = line1.key
+	} else {
+		key = line2.key
+	}
+	fields1, fields2 := j.split(0, line1), j.split(1, line2)
 	if opts.selectors != nil {
 		for i, sel := range opts.selectors {
 			if i > 0 {
-				out = append(out, opts.outputSep()...)
+				out = append(out, sep...)
 			}
 			var value []byte
 			switch sel.file {
 			case 0:
-				if line1 != nil {
-					value = field(line1, opts.key1, opts.sep)
-				} else {
-					value = field(line2, opts.key2, opts.sep)
-				}
+				value = key
 			case 1:
-				value = field(line1, sel.field, opts.sep)
+				value = nth(fields1, sel.field)
 			case 2:
-				value = field(line2, sel.field, opts.sep)
+				value = nth(fields2, sel.field)
 			}
 			if len(value) == 0 && opts.emptyGiven {
 				value = []byte(opts.empty)
@@ -204,97 +230,119 @@ func (p *Prog) writeLine(line1, line2 []byte, opts options) error {
 			out = append(out, value...)
 		}
 	} else {
-		var key []byte
-		if line1 != nil {
-			key = field(line1, opts.key1, opts.sep)
-		} else {
-			key = field(line2, opts.key2, opts.sep)
-		}
 		out = append(out, key...)
-		for _, f := range otherFields(line1, opts.key1, opts.sep) {
-			out = append(out, opts.outputSep()...)
-			out = append(out, f...)
-		}
-		for _, f := range otherFields(line2, opts.key2, opts.sep) {
-			out = append(out, opts.outputSep()...)
-			out = append(out, f...)
-		}
+		out = appendOthers(out, fields1, opts.key1, sep)
+		out = appendOthers(out, fields2, opts.key2, sep)
 	}
 	out = append(out, '\n')
-	if _, err := p.Stdout.Write(out); err != nil {
-		return fmt.Errorf("write error: %w", err)
-	}
-	return nil
+	j.buf = out
+	_, err := j.out.Write(out)
+	return err
 }
 
-// field returns the nth field of the line, or nil when it has none.
-func field(line []byte, n int, sep []byte) []byte {
-	fields := textutil.Fields(line, sep)
+// split returns the fields of a line, held in the i-th reused buffer, or
+// nil for a missing line.
+func (j *joiner) split(i int, line *record) [][]byte {
+	if line == nil {
+		return nil
+	}
+	j.fields[i] = textutil.AppendFields(j.fields[i][:0], line.text, j.opts.sep)
+	return j.fields[i]
+}
+
+// nth returns the nth of the fields, or nil when there are fewer.
+func nth(fields [][]byte, n int) []byte {
 	if n < 1 || n > len(fields) {
 		return nil
 	}
 	return fields[n-1]
 }
 
+// appendOthers appends the fields besides the join field, each behind the
+// separator, in their original order.
+func appendOthers(out []byte, fields [][]byte, key int, sep []byte) []byte {
+	for i, f := range fields {
+		if i != key-1 {
+			out = append(out, sep...)
+			out = append(out, f...)
+		}
+	}
+	return out
+}
+
 // compareFields compares two join fields, folding the case of ASCII
 // letters first when the -i option was given.
 func compareFields(a, b []byte, ignoreCase bool) int {
-	if ignoreCase {
-		a, b = textutil.FoldCase(a), textutil.FoldCase(b)
+	if !ignoreCase {
+		return bytes.Compare(a, b)
 	}
-	return bytes.Compare(a, b)
-}
-
-// otherFields returns the fields of the line besides its join field, in
-// their original order.
-func otherFields(line []byte, key int, sep []byte) [][]byte {
-	if line == nil {
-		return nil
-	}
-	fields := textutil.Fields(line, sep)
-	rest := make([][]byte, 0, len(fields))
-	for i, f := range fields {
-		if i != key-1 {
-			rest = append(rest, f)
+	for i := range min(len(a), len(b)) {
+		ca, cb := foldByte(a[i]), foldByte(b[i])
+		if ca != cb {
+			if ca < cb {
+				return -1
+			}
+			return 1
 		}
 	}
-	return rest
+	return cmp.Compare(len(a), len(b))
+}
+
+func foldByte(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
+// record is a line of a file, without its newline, along with its join
+// field.
+type record struct {
+	text []byte
+	key  []byte
 }
 
 // file is an input file, holding the line a group was cut from.
 type file struct {
-	name string
-	r    *lineReader
-	line []byte
-	ok   bool
+	name     string
+	r        *lineReader
+	key      int
+	sep      []byte
+	line     record
+	ok       bool
+	groupBuf []record
 }
 
-// next returns the next line of the file, without its newline, reporting
-// whether one was read. A last line without a newline counts as well.
-func (f file) next() ([]byte, bool, error) {
-	return f.r.next()
+// next returns the next line of the file, reporting whether one was read.
+// A last line without a newline counts as well.
+func (f *file) next() (record, bool, error) {
+	line, ok, err := f.r.next()
+	if !ok {
+		return record{}, ok, err
+	}
+	return record{text: line, key: textutil.Field(line, f.key, f.sep)}, true, nil
 }
 
 // group returns the lines of the file whose join field equals the one of
 // the given line, which is the first of them. The lines that follow the
-// group are left in f.line, or mark the end of the file in f.ok.
-func (f *file) group(line []byte, key int, sep []byte, ignoreCase bool) ([][]byte, error) {
-	group := [][]byte{line}
-	want := field(line, key, sep)
+// group are left in f.line, or mark the end of the file in f.ok. The
+// returned slice is reused by the next call.
+func (f *file) group(line record, ignoreCase bool) ([]record, error) {
+	f.groupBuf = append(f.groupBuf[:0], line)
 	for {
 		next, ok, err := f.next()
 		if err != nil {
 			return nil, err
 		}
 		f.line, f.ok = next, ok
-		if !ok || compareFields(field(next, key, sep), want, ignoreCase) != 0 {
-			return group, nil
+		if !ok || compareFields(next.key, line.key, ignoreCase) != 0 {
+			return f.groupBuf, nil
 		}
-		group = append(group, next)
+		f.groupBuf = append(f.groupBuf, next)
 	}
 }
 
-func (f file) wrap(err error) error {
+func (f *file) wrap(err error) error {
 	return fmt.Errorf("%s: %w", f.name, err)
 }
 

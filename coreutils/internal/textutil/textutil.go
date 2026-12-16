@@ -124,15 +124,21 @@ func SkipChars(line []byte, n int) []byte {
 	return line
 }
 
-// Fields splits line into its fields, with sep as the field separator. With
-// a nil sep, a field is a maximal run of non-blank characters: leading
-// blanks are ignored and a run of blanks counts as one separator. Otherwise
-// every separator counts, so fields can be empty.
-func Fields(line, sep []byte) [][]byte {
+// AppendFields appends the fields of line to dst, with sep as the field
+// separator. With a nil sep, a field is a maximal run of non-blank
+// characters: leading blanks are ignored and a run of blanks counts as one
+// separator. Otherwise every separator counts, so fields can be empty.
+func AppendFields(dst [][]byte, line, sep []byte) [][]byte {
 	if sep != nil {
-		return bytes.Split(line, sep)
+		for {
+			i := bytes.Index(line, sep)
+			if i < 0 {
+				return append(dst, line)
+			}
+			dst = append(dst, line[:i])
+			line = line[i+len(sep):]
+		}
 	}
-	var fields [][]byte
 	for i := 0; i < len(line); {
 		for i < len(line) && IsBlank(line[i]) {
 			i++
@@ -144,7 +150,43 @@ func Fields(line, sep []byte) [][]byte {
 		for i < len(line) && !IsBlank(line[i]) {
 			i++
 		}
-		fields = append(fields, line[start:i])
+		dst = append(dst, line[start:i])
 	}
-	return fields
+	return dst
+}
+
+// Field returns the nth field of line, counted from 1 and split as
+// AppendFields does, or nil when it has none.
+func Field(line []byte, n int, sep []byte) []byte {
+	if n < 1 {
+		return nil
+	}
+	if sep != nil {
+		for ; n > 1; n-- {
+			i := bytes.Index(line, sep)
+			if i < 0 {
+				return nil
+			}
+			line = line[i+len(sep):]
+		}
+		if before, _, ok := bytes.Cut(line, sep); ok {
+			return before
+		}
+		return line
+	}
+	for i := 0; ; {
+		for i < len(line) && IsBlank(line[i]) {
+			i++
+		}
+		if i == len(line) {
+			return nil
+		}
+		start := i
+		for i < len(line) && !IsBlank(line[i]) {
+			i++
+		}
+		if n--; n == 0 {
+			return line[start:i]
+		}
+	}
 }

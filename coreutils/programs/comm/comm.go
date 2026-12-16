@@ -16,6 +16,7 @@ import (
 
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/textutil"
@@ -66,28 +67,30 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		defer in.Close()
 	}
 
-	if err := p.comm(ctx, ins[0], ins[1], p.Stdout, opts); err != nil {
-		var writeErr *writeError
-		var readErr *input.ReadError
-		switch {
-		case errors.As(err, &writeErr):
-			stdopts.Errorf(p.Runtime, "comm", "write error: %v", writeErr.err)
-			return &coreutils.ExitError{Code: 1, Err: writeErr.err}
-		case ctx.Err() != nil:
-			return ctx.Err()
-		case errors.As(err, &readErr):
-			stdopts.Errorf(p.Runtime, "comm", "%s: %v", readErr.Label, patherr.Unwrap(readErr.Err))
-			return &coreutils.ExitError{Code: 1}
-		default:
-			return err
-		}
+	out := output.Stdout(p.Runtime, "comm")
+	return out.Finish(1, p.run(ctx, ins[0], ins[1], out, opts))
+}
+
+// run compares both inputs, reporting their read errors, and returning
+// write errors unreported.
+func (p *Prog) run(ctx context.Context, in1, in2 *file, out *output.Writer, opts options) error {
+	err := p.comm(ctx, in1, in2, out, opts)
+	if err == nil || errors.As(err, new(*output.WriteError)) {
+		return err
 	}
-	return nil
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if readErr, ok := errors.AsType[*input.ReadError](err); ok {
+		out.Errorf("%s: %v", readErr.Label, patherr.Unwrap(readErr.Err))
+		return &coreutils.ExitError{Code: 1}
+	}
+	return err
 }
 
 // comm merges the lines of both inputs, writing the columns the options
 // select to out.
-func (p *Prog) comm(ctx context.Context, in1, in2 *file, out io.Writer, opts options) error {
+func (p *Prog) comm(ctx context.Context, in1, in2 *file, out io.StringWriter, opts options) error {
 	line1, ok1, err := in1.next()
 	if err != nil {
 		return err
@@ -144,7 +147,8 @@ func (p *Prog) comm(ctx context.Context, in1, in2 *file, out io.Writer, opts opt
 
 // writeLine writes line, with the leading separators of its column, to out
 // when the column isn't suppressed.
-func (p *Prog) writeLine(out io.Writer, line string, column int, opts options) error {
+func (p *Prog) writeLine(out io.StringWriter, line string, column int, opts options) error {
+	seps := 0
 	switch column {
 	case 1:
 		if opts.suppress1 {
@@ -155,23 +159,26 @@ func (p *Prog) writeLine(out io.Writer, line string, column int, opts options) e
 			return nil
 		}
 		if !opts.suppress1 {
-			line = opts.delimiter + line
+			seps++
 		}
 	case 3:
 		if opts.suppress3 {
 			return nil
 		}
 		if !opts.suppress1 {
-			line = opts.delimiter + line
+			seps++
 		}
 		if !opts.suppress2 {
-			line = opts.delimiter + line
+			seps++
 		}
 	}
-	if _, err := io.WriteString(out, line); err != nil {
-		return &writeError{err: err}
+	for range seps {
+		if _, err := out.WriteString(opts.delimiter); err != nil {
+			return err
+		}
 	}
-	return nil
+	_, err := out.WriteString(line)
+	return err
 }
 
 // file is an input file read as items terminated by term, with its label for
@@ -287,21 +294,6 @@ func parseFlags(args []string) (options, []string, error) {
 		return options{}, nil, err
 	}
 	return opts, operands, nil
-}
-
-// writeError marks an error as coming from writing to the output.
-type writeError struct {
-	err error
-}
-
-// Error implements the error interface.
-func (e *writeError) Error() string {
-	return e.err.Error()
-}
-
-// Unwrap implements the interface to make writeError unwrapable.
-func (e *writeError) Unwrap() error {
-	return e.err
 }
 
 var _ coreutils.Program = (*Prog)(nil)

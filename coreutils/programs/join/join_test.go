@@ -9,6 +9,7 @@ import (
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/testutil"
+	"charm.land/turtle/coreutils/internal/textutil"
 	"charm.land/turtle/fsx"
 )
 
@@ -476,14 +477,19 @@ func TestRunIOErrors(t *testing.T) {
 		}
 	})
 
+	// The output is buffered, so the inputs write more than a buffer for
+	// the context to be done while output is still being produced.
 	t.Run("a done context while writing the combinations of equal keys", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		rt := &coreutils.Runtime{
 			Stdout: &cancelWriter{cancel: cancel},
 			Stderr: new(bytes.Buffer),
-			FS:     files,
+			FS: fsx.MemoryFS{
+				"a.txt": {Data: []byte(strings.Repeat("a b c\n", 300))},
+				"b.txt": {Data: []byte(strings.Repeat("a w x\n", 300))},
+			},
 		}
-		err := New(rt).Run(ctx, "fa2.txt", "fb2.txt")
+		err := New(rt).Run(ctx, "a.txt", "b.txt")
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("Run() error = %v, want context.Canceled", err)
 		}
@@ -492,11 +498,12 @@ func TestRunIOErrors(t *testing.T) {
 	t.Run("a done context while writing the unpaired lines left", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		stdout := &cancelWriter{cancel: cancel}
+		left := strings.Repeat("a 1\n", 100000)
 		rt := &coreutils.Runtime{
 			Stdout: stdout,
 			Stderr: new(bytes.Buffer),
 			FS: fsx.MemoryFS{
-				"left.txt":  {Data: []byte("a 1\nb 2\nc 3\nd 4\n")},
+				"left.txt":  {Data: []byte(left)},
 				"empty.txt": {Data: nil},
 			},
 		}
@@ -504,8 +511,8 @@ func TestRunIOErrors(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("Run() error = %v, want context.Canceled", err)
 		}
-		if got := stdout.buf.String(); got != "a 1\n" {
-			t.Errorf("Run() wrote %q after the context was done, want %q", got, "a 1\n")
+		if got := stdout.buf.Len(); got >= len(left) {
+			t.Errorf("Run() wrote %d bytes, want fewer than the %d of the whole output", got, len(left))
 		}
 	})
 }
@@ -530,4 +537,71 @@ func withFiles(base fsx.MemoryFS, args ...string) fsx.MemoryFS {
 
 func TestHelpVersion(t *testing.T) {
 	testutil.HelpVersion(t, New, "join", usage)
+}
+
+func TestCompareFields(t *testing.T) {
+	tests := []struct{ a, b string }{
+		{"a", "A"},
+		{"ab", "AB"},
+		{"a", "b"},
+		{"B", "a"},
+		{"[", "a"},
+		{"Z", "_"},
+		{"", "a"},
+		{"a", "ab"},
+		{"é", "É"},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.a+"/"+tt.b, func(t *testing.T) {
+			a, b := []byte(tt.a), []byte(tt.b)
+			want := bytes.Compare(textutil.FoldCase(a), textutil.FoldCase(b))
+			if got := compareFields(a, b, true); got != want {
+				t.Errorf("compareFields(%q, %q, true) = %d, want %d", a, b, got, want)
+			}
+		})
+	}
+}
+
+func TestRunKeyEdges(t *testing.T) {
+	tests := []testutil.Case{
+		{
+			Name: "empty and missing join fields are equal",
+			FS: fsx.MemoryFS{
+				"a.txt": {Data: []byte("a::1\nb\n")},
+				"b.txt": {Data: []byte("x::z\n")},
+			},
+			Args: []string{"-t", ":", "-1", "2", "-2", "2", "a.txt", "b.txt"},
+			Want: ":a:1:x:z\n:b:x:z\n",
+		},
+		{
+			Name: "a missing field fills in with e",
+			FS: fsx.MemoryFS{
+				"a.txt": {Data: []byte("k::v\n")},
+				"b.txt": {Data: []byte("k:w\n")},
+			},
+			Args: []string{"-t", ":", "-a", "1", "-e", "E", "-o", "0,1.2,1.3,2.2,2.5", "a.txt", "b.txt"},
+			Want: "k:E:v:w:E\n",
+		},
+		{
+			Name: "lines without a join field pair up",
+			FS: fsx.MemoryFS{
+				"a.txt": {Data: []byte("\nx 1\n")},
+				"b.txt": {Data: []byte(" \nx 2\n")},
+			},
+			Args: []string{"-a", "1", "-a", "2", "a.txt", "b.txt"},
+			Want: "\nx 1 2\n",
+		},
+		{
+			Name: "groups of equal keys in many lines",
+			FS: fsx.MemoryFS{
+				"a.txt": {Data: []byte(strings.Repeat("k a\n", 50) + "m b\n")},
+				"b.txt": {Data: []byte(strings.Repeat("K c\n", 40) + "m d\n")},
+			},
+			Args: []string{"-i", "a.txt", "b.txt"},
+			Want: strings.Repeat("k a c\n", 2000) + "m b d\n",
+		},
+	}
+
+	testutil.Run(t, New, tests)
 }
