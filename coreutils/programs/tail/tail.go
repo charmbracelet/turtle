@@ -19,6 +19,7 @@ package tail
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +40,7 @@ import (
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
 	"charm.land/turtle/coreutils/internal/numparse"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/sizeparse"
 	"charm.land/turtle/coreutils/internal/stdopts"
@@ -50,6 +52,9 @@ import (
 // the loop described on the POSIX rationale.
 const defaultSleep = time.Second
 
+// seekBlockSize is how much of a file seekLastLines reads at once.
+var seekBlockSize = 64 * 1024
+
 // defaultMaxUnchanged is how many iterations without a size change happen
 // before a followed name is checked again.
 const defaultMaxUnchanged = 5
@@ -57,6 +62,8 @@ const defaultMaxUnchanged = 5
 // Prog is the tail core utility.
 type Prog struct {
 	*coreutils.Runtime
+
+	out *output.Writer // flushed after each input and each burst of followed data
 }
 
 // New returns a new Prog.
@@ -81,6 +88,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	if err != nil {
 		return stdopts.UsageError(p.Runtime, "tail", err)
 	}
+	p.out = output.Stdout(p.Runtime, "tail")
 	inputs := input.List(operands)
 	if opts.follow {
 		return p.runFollow(ctx, inputs, opts)
@@ -99,7 +107,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 // stop the others.
 func (p *Prog) copyInputs(ctx context.Context, inputs []input.Input, opts options) error {
 	headers := opts.headers.Enabled(len(inputs) > 1)
-	hdr := filehdr.New(p.Stdout)
+	hdr := filehdr.New(p.out)
 
 	ok := true
 	for _, in := range inputs {
@@ -120,16 +128,18 @@ func (p *Prog) copyInputs(ctx context.Context, inputs []input.Input, opts option
 		if headers {
 			hdr.Write(headerName(in))
 		}
-		err = p.copyPortion(ctxio.NewReader(ctx, rc), f, opts)
+		err = p.copyPortion(ctx, ctxio.NewReader(ctx, rc), f, opts)
 		rc.Close()
+		if ferr := p.out.Flush(); err == nil {
+			err = ferr
+		}
 		if err == nil {
 			continue
 		}
-		var writeErr *writeError
+		var writeErr *output.WriteError
 		switch {
 		case errors.As(err, &writeErr):
-			stdopts.Errorf(p.Runtime, "tail", "write error: %v", writeErr.err)
-			return &coreutils.ExitError{Code: 1, Err: writeErr.err}
+			return p.out.Finish(1, err)
 		case ctx.Err() != nil:
 			return ctx.Err()
 		default:
@@ -165,7 +175,7 @@ func (p *Prog) runFollow(ctx context.Context, inputs []input.Input, opts options
 
 	ok := true
 	following := false
-	out := &output{p: p, headers: headers, hdr: filehdr.New(p.Stdout)}
+	out := &followOutput{p: p, headers: headers, hdr: filehdr.New(p.out)}
 	var fls []*follower
 	for _, in := range inputs {
 		if err := ctx.Err(); err != nil {
@@ -211,13 +221,16 @@ func (p *Prog) runFollow(ctx context.Context, inputs []input.Input, opts options
 				out.headerIn(in)
 			}
 		}
-		if err := p.copyPortion(fl.rc, f, opts); err != nil {
+		err = p.copyPortion(ctx, fl.rc, f, opts)
+		if ferr := p.out.Flush(); err == nil {
+			err = ferr
+		}
+		if err != nil {
 			fl.close()
-			var writeErr *writeError
+			var writeErr *output.WriteError
 			switch {
 			case errors.As(err, &writeErr):
-				stdopts.Errorf(p.Runtime, "tail", "write error: %v", writeErr.err)
-				return &coreutils.ExitError{Code: 1, Err: writeErr.err}
+				return p.out.Finish(1, err)
 			case ctx.Err() != nil:
 				return ctx.Err()
 			default:
@@ -302,7 +315,7 @@ func (p *Prog) followAll(ctx context.Context, fls []*follower, opts options, ok 
 	halt()
 
 	var (
-		writeErr *writeError
+		writeErr *output.WriteError
 		gaveUp   bool
 	)
 	for range 2 {
@@ -316,8 +329,7 @@ func (p *Prog) followAll(ctx context.Context, fls []*follower, opts options, ok 
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case writeErr != nil:
-		stdopts.Errorf(p.Runtime, "tail", "write error: %v", writeErr.err)
-		return &coreutils.ExitError{Code: 1, Err: writeErr.err}
+		return p.out.Finish(1, writeErr)
 	case gaveUp:
 		stdopts.Errorf(p.Runtime, "tail", "no files remaining")
 		return &coreutils.ExitError{Code: 1}
@@ -445,7 +457,7 @@ type follower struct {
 	ctx  context.Context
 	rc   ctxio.ReadCloser // the open input, nil while the name is inaccessible
 	f    fsx.SeekFile     // the open file when it can be seeked, nil otherwise
-	out  *output
+	out  *followOutput
 	path string // the resolved name to reopen, empty for the standard input
 
 	byName       bool  // --follow=name: track the name instead of the descriptor
@@ -655,9 +667,9 @@ func (p *Prog) openRetry(ctx context.Context, in input.Input, opts options) (io.
 	}
 }
 
-// output writes to the standard output of a follow run, printing a file
+// followOutput writes to the standard output of a follow run, printing a file
 // header whenever the output switches from one input to another.
-type output struct {
+type followOutput struct {
 	p       *Prog
 	mu      sync.Mutex
 	headers bool
@@ -667,7 +679,7 @@ type output struct {
 
 // header writes the header of the input of fl, and records it as the last
 // one written.
-func (o *output) header(fl *follower) {
+func (o *followOutput) header(fl *follower) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.headerLocked(fl.in)
@@ -675,7 +687,7 @@ func (o *output) header(fl *follower) {
 }
 
 // headerIn writes the header of an input which won't produce further output.
-func (o *output) headerIn(in input.Input) {
+func (o *followOutput) headerIn(in input.Input) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.headerLocked(in)
@@ -684,29 +696,32 @@ func (o *output) headerIn(in input.Input) {
 
 // data writes data produced by fl, with its header when the output switches
 // to it.
-func (o *output) data(fl *follower, data []byte) error {
+func (o *followOutput) data(fl *follower, data []byte) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.headers && o.last != fl {
 		o.headerLocked(fl.in)
 	}
 	o.last = fl
-	return o.p.writeBytes(data)
+	if err := o.p.writeBytes(data); err != nil {
+		return err
+	}
+	return o.p.out.Flush()
 }
 
 // headerLocked writes the "==> name <==" header which precedes the output
 // of each file, with a leading blank line after the first one. The caller
 // must hold mu.
-func (o *output) headerLocked(in input.Input) {
+func (o *followOutput) headerLocked(in input.Input) {
 	o.hdr.Write(headerName(in))
 }
 
 // copyPortion copies the part of the input selected by the options.
-func (p *Prog) copyPortion(r io.Reader, f fsx.SeekFile, opts options) error {
+func (p *Prog) copyPortion(ctx context.Context, r io.Reader, f fsx.SeekFile, opts options) error {
 	delim := textutil.Delim(opts.zero)
 	switch {
 	case opts.reverse:
-		return p.reverse(r, opts)
+		return p.reverse(ctx, r, f, opts)
 	case opts.lines && opts.fromStart:
 		return p.copyFromLine(r, opts.count, delim)
 	case opts.lines:
@@ -795,37 +810,17 @@ func (p *Prog) copyFromLine(r io.Reader, count int, delim byte) error {
 	return p.copyAll(br)
 }
 
-// reverse writes the lines of the input in reverse order, last line first,
-// concatenated as they are read. With -n, only the last count lines are
-// written.
-func (p *Prog) reverse(r io.Reader, opts options) error {
-	var (
-		lines [][]byte
-		err   error
-	)
-	if opts.countSet {
-		lines, err = readLastLines(r, opts.count, textutil.Delim(opts.zero))
-	} else {
-		lines, err = readAllLines(r, textutil.Delim(opts.zero))
-	}
-	if err != nil {
-		return err
-	}
-	for _, line := range slices.Backward(lines) {
-		if werr := p.writeBytes(line); werr != nil {
-			return werr
-		}
-	}
-	return nil
-}
-
-// copyAll copies everything left on r to the standard output.
+// copyAll copies everything left on r to the standard output, as it's read:
+// a slow input, like a pipe, isn't held in the buffer.
 func (p *Prog) copyAll(r io.Reader) error {
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
 			if werr := p.writeBytes(buf[:n]); werr != nil {
+				return werr
+			}
+			if werr := p.out.Flush(); werr != nil {
 				return werr
 			}
 		}
@@ -838,18 +833,16 @@ func (p *Prog) copyAll(r io.Reader) error {
 	}
 }
 
-// writeBytes writes data to the standard output, wrapping write errors.
+// writeBytes writes data to the buffered standard output.
 func (p *Prog) writeBytes(data []byte) error {
 	if len(data) == 0 {
 		return nil
 	}
-	if _, err := p.Stdout.Write(data); err != nil {
-		return &writeError{err: err}
-	}
-	return nil
+	_, err := p.out.Write(data)
+	return err
 }
 
-// writeLines writes each line to the standard output.
+// writeLines writes each line to the buffered standard output.
 func (p *Prog) writeLines(lines [][]byte) error {
 	for _, line := range lines {
 		if err := p.writeBytes(line); err != nil {
@@ -1237,12 +1230,12 @@ func seekLastLines(f fsx.SeekFile, count int, delim byte) error {
 		return err
 	}
 
-	const chunk = 4096
+	buf := make([]byte, min(int64(seekBlockSize), size))
 	found := 0
 	start := size
 	for start > 0 {
-		low := max(0, start-chunk)
-		b := make([]byte, start-low)
+		low := max(0, start-int64(len(buf)))
+		b := buf[:start-low]
 		if _, err := f.Seek(low, io.SeekStart); err != nil {
 			return err
 		}
@@ -1251,13 +1244,13 @@ func seekLastLines(f fsx.SeekFile, count int, delim byte) error {
 		}
 		start = low
 
-		i := len(b) - 1
-		if start+int64(len(b)) == size && b[i] == delim {
+		i := len(b)
+		if start+int64(len(b)) == size && b[i-1] == delim {
 			i--
 		}
-		for ; i >= 0; i-- {
-			if b[i] != delim {
-				continue
+		for {
+			if i = bytes.LastIndexByte(b[:i], delim); i < 0 {
+				break
 			}
 			found++
 			if found == count {
@@ -1319,25 +1312,6 @@ func readLastLines(r io.Reader, count int, delim byte) ([][]byte, error) {
 	}
 }
 
-// readAllLines returns all lines of r, each including its trailing <newline>
-// when the input has one.
-func readAllLines(r io.Reader, delim byte) ([][]byte, error) {
-	var lines [][]byte
-	br := bufio.NewReader(r)
-	for {
-		line, err := br.ReadBytes(delim)
-		if len(line) > 0 {
-			lines = append(lines, line)
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return lines, nil
-			}
-			return nil, err
-		}
-	}
-}
-
 // options holds the part of the input to copy.
 type options struct {
 	follow       bool // -f: keep copying as data becomes available
@@ -1362,21 +1336,6 @@ func (opts options) delim() byte {
 		return 0
 	}
 	return '\n'
-}
-
-// writeError marks an error as coming from writing to the standard output.
-type writeError struct {
-	err error
-}
-
-// Error implements the error interface.
-func (e *writeError) Error() string {
-	return e.err.Error()
-}
-
-// Unwrap implements the interface to make writeError unwrapable.
-func (e *writeError) Unwrap() error {
-	return e.err
 }
 
 var (

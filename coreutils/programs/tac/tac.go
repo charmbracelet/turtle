@@ -12,7 +12,6 @@
 package tac
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,11 +22,14 @@ import (
 
 	"charm.land/turtle/coreutils"
 
+	"charm.land/turtle/coreutils/internal/backscan"
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
 	"charm.land/turtle/coreutils/internal/numparse"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
+	"charm.land/turtle/fsx"
 )
 
 // Prog is the tac core utility.
@@ -56,6 +58,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		return stdopts.UsageError(p.Runtime, "tac", err)
 	}
 
+	out := output.Stdout(p.Runtime, "tac")
 	ok := true
 	for _, in := range input.List(operands) {
 		if err := ctx.Err(); err != nil {
@@ -66,18 +69,23 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 			ok = false
 			continue
 		}
-		if err := p.tac(ctx, in, opts); err != nil {
-			var writeErr *writeError
+		if err := p.tac(ctx, in, opts, out); err != nil {
 			switch {
-			case errors.As(err, &writeErr):
-				stdopts.Errorf(p.Runtime, "tac", "write error: %v", writeErr.err)
-				return &coreutils.ExitError{Code: 1, Err: writeErr.err}
+			case errors.As(err, new(*output.WriteError)):
+				return out.Finish(1, err)
 			case ctx.Err() != nil:
 				return ctx.Err()
 			default:
 				stdopts.Errorf(p.Runtime, "tac", "%s: %v", in.Label(), patherr.Unwrap(err))
 				ok = false
 			}
+		}
+		// Flush per file, so a write error stops at the file which failed.
+		if err := out.Flush(); err != nil {
+			return out.Finish(1, err)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 	}
 	if !ok {
@@ -86,29 +94,58 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	return nil
 }
 
-// tac writes the records of a single input to the standard output, last
-// record first.
-func (p *Prog) tac(ctx context.Context, in input.Input, opts options) error {
+// tac writes the records of a single input to out, last record first. A
+// regular file is read backwards, block by block, unless the separator is a
+// regular expression; other inputs are read whole.
+func (p *Prog) tac(ctx context.Context, in input.Input, opts options, out *output.Writer) error {
 	r, err := input.Open(p.Runtime, ctx, in)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
 
+	emit := func(record []byte) error {
+		if len(record) == 0 {
+			return nil
+		}
+		_, err := out.Write(record)
+		return err
+	}
+	sep := []byte(opts.separator)
+	if f, size, ok := input.Regular(r); ok && opts.re == nil {
+		if sf, ok := f.(fsx.SeekFile); ok {
+			return backscan.File(ctx, sf, size, sep, opts.before, emit)
+		}
+	}
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return err
 	}
-	records := splitRecords(data, opts)
-	for _, record := range slices.Backward(records) {
+	if opts.re != nil {
+		return regexRecords(ctx, data, opts, emit)
+	}
+	return backscan.Data(ctx, data, sep, opts.before, emit)
+}
+
+// regexRecords calls emit with each record of data, last first, the
+// separators being the leftmost matches of the regular expression.
+func regexRecords(ctx context.Context, data []byte, opts options, emit func([]byte) error) error {
+	matches := opts.re.FindAllIndex(data, -1)
+	end := len(data)
+	for _, m := range slices.Backward(matches) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, err := p.Stdout.Write(record); err != nil {
-			return &writeError{err: err}
+		cut := m[1]
+		if opts.before {
+			cut = m[0]
 		}
+		if err := emit(data[cut:end]); err != nil {
+			return err
+		}
+		end = cut
 	}
-	return nil
+	return emit(data[:end])
 }
 
 // parseFlags parses the options and operands. The -s option takes the
@@ -222,49 +259,6 @@ func unescape(s string) string {
 	return b.String()
 }
 
-// splitRecords splits data into records at the separator occurrences. Each
-// record holds the separator that ends it, or begins it with before. A
-// final record without a separator is kept, and a trailing separator ends
-// the last record instead of starting an empty one.
-func splitRecords(data []byte, opts options) [][]byte {
-	var records [][]byte
-	prev := 0
-	for _, m := range opts.matches(data) {
-		end := m[1]
-		if opts.before {
-			end = m[0]
-		}
-		records = append(records, data[prev:end])
-		prev = end
-	}
-	if prev < len(data) {
-		records = append(records, data[prev:])
-	}
-	return records
-}
-
-// matches returns the separator occurrences of data, in file order. Fixed
-// separators match right-aligned and without overlapping, like the GNU
-// backward scan; regular expressions match leftmost, as Go's regexp package
-// does.
-func (o options) matches(data []byte) [][]int {
-	if o.re != nil {
-		return o.re.FindAllIndex(data, -1)
-	}
-	sep := []byte(o.separator)
-	var matches [][]int
-	for end := len(data); end > 0; {
-		j := bytes.LastIndex(data[:end], sep)
-		if j < 0 {
-			break
-		}
-		matches = append(matches, []int{j, j + len(sep)})
-		end = j
-	}
-	slices.Reverse(matches)
-	return matches
-}
-
 // options holds how the records are separated.
 type options struct {
 	before       bool           // -b: attach the separator before the record
@@ -272,21 +266,6 @@ type options struct {
 	separatorSet bool           // -s given
 	separator    string         // record separator, "\n" by default, "\x00" when empty
 	re           *regexp.Regexp // separator compiled, with -r
-}
-
-// writeError marks an error as coming from writing to the standard output.
-type writeError struct {
-	err error
-}
-
-// Error implements the error interface.
-func (e *writeError) Error() string {
-	return e.err.Error()
-}
-
-// Unwrap implements the interface to make writeError unwrapable.
-func (e *writeError) Unwrap() error {
-	return e.err
 }
 
 var (

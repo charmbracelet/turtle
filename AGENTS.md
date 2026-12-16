@@ -193,6 +193,8 @@ Code style guidelines:
 Before writing a new shared helper, check `coreutils/internal/` — these
 packages already exist:
 
+* `backscan`: finds the records of an input from its end, reading a seekable
+  file backwards in blocks, as tac and tail -r do.
 * `backup`: the backup scheme GNU cp, install, ln and mv share, before a
   file is overwritten or removed. This is the home of the GNU backup-option
   logic once cp, mv and ln implement it.

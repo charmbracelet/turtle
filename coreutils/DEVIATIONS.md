@@ -561,6 +561,13 @@
   flushed when the FS maps the real one, and the `-d` and `-f` flags
   degrade to the closest operation the platform offers.
 
+### tac
+
+* An input which isn't a regular file, like a pipe, is read whole into
+  memory, where GNU spools it to a temporary file and reads that backwards
+  in blocks; with `-r`, the input is read whole even from a regular file,
+  where GNU still reads it backwards in blocks.
+
 ### tar
 
 * Supports the `-c`, `-r`, `-t`, `-u` and `-x` operations and the `-b`,

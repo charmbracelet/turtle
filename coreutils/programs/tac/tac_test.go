@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -673,4 +674,20 @@ func TestRunContextCanceledBeforeFile(t *testing.T) {
 
 func TestHelpVersion(t *testing.T) {
 	testutil.HelpVersion(t, New, "tac", usage)
+}
+
+// TestRunLargeFile reads a file spanning multiple blocks backwards.
+func TestRunLargeFile(t *testing.T) {
+	var data, want strings.Builder
+	for i := range 20000 {
+		fmt.Fprintf(&data, "line %d\n", i)
+	}
+	for i := 19999; i >= 0; i-- {
+		fmt.Fprintf(&want, "line %d\n", i)
+	}
+	runCase(t, testCase{
+		FS:   fsx.MemoryFS{"f": {Data: []byte(data.String())}},
+		Args: []string{"f"},
+		Want: want.String(),
+	})
 }

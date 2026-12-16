@@ -1973,3 +1973,60 @@ func TestRunObsoleteInvalid(t *testing.T) {
 func TestHelpVersion(t *testing.T) {
 	testutil.HelpVersion(t, New, "tail", usage)
 }
+
+// TestRunLargeFile reads a file spanning multiple blocks backwards.
+func TestRunLargeFile(t *testing.T) {
+	var data, want strings.Builder
+	for i := range 20000 {
+		fmt.Fprintf(&data, "line %d\n", i)
+	}
+	for i := 19999; i >= 15000; i-- {
+		fmt.Fprintf(&want, "line %d\n", i)
+	}
+	testutil.Once(t, New, testutil.Case{
+		FS:   fsx.MemoryFS{"f": {Data: []byte(data.String())}},
+		Args: []string{"-r", "-n", "5000", "f"},
+		Want: want.String(),
+	})
+}
+
+func TestSeekLastLines(t *testing.T) {
+	long := strings.Repeat("x", 50)
+	tests := []struct {
+		Name  string
+		Data  string
+		Count int
+		Want  string
+	}{
+		{"last lines", "a\nbb\nccc\ndddd\n", 2, "ccc\ndddd\n"},
+		{"last lines without a trailing newline", "a\nbb\nccc", 2, "bb\nccc"},
+		{"last line longer than the blocks", "a\n" + long + "\n", 1, long + "\n"},
+		{"more lines than the file", "a\nbb\n", 5, "a\nbb\n"},
+	}
+
+	defaultSize := seekBlockSize
+	t.Cleanup(func() { seekBlockSize = defaultSize })
+	for _, size := range []int{1, 2, 3, 5, defaultSize} {
+		for _, test := range tests {
+			t.Run(fmt.Sprintf("%s/block %d", test.Name, size), func(t *testing.T) {
+				seekBlockSize = size
+				f, err := fsx.MemoryFS{"f": {Data: []byte(test.Data)}}.Open("f")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				sf := f.(fsx.SeekFile)
+				if err := seekLastLines(sf, test.Count, '\n'); err != nil {
+					t.Fatalf("seekLastLines() error = %v", err)
+				}
+				got, err := io.ReadAll(sf)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != test.Want {
+					t.Errorf("seekLastLines() left %q, want %q", got, test.Want)
+				}
+			})
+		}
+	}
+}
