@@ -60,7 +60,7 @@ Check out [the full coreutils module](/coreutils/README.md).
 
 ### [TurtleBox](/coreutils/README.md#turtlebox)
 
-`cmd/turtlebox` bundles every utility into a single 10MB-ish binary.
+`cmd/turtlebox` bundles every utility into a single 7MB-ish binary.
 It's shipped as part of the release, but you can also install with:
 
 ```bash

@@ -65,7 +65,7 @@ their runtime, so no process-wide changes are needed.
 
 ## TurtleBox
 
-`cmd/turtlebox` bundles every utility into a single 10MB-ish binary.
+`cmd/turtlebox` bundles every utility into a single 7MB-ish binary.
 It's shipped as part of the release, but you can also install with:
 
 ```bash
