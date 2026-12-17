@@ -12,15 +12,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [linux, macos, windows]
+        os: [linux, windows]
         module: [coreutils, shcoreutils, fsx]
         include:
           - os: linux
             runner: blacksmith-2vcpu-ubuntu-2404-arm
-          - os: macos
-            runner: blacksmith-6vcpu-macos-latest
           - os: windows
             runner: blacksmith-2vcpu-windows-2025
+          # macOS bills whole minutes at its highest rate, and all modules
+          # test there within one, so a single job runs them.
+          - os: macos
+            module: all
+            runner: blacksmith-6vcpu-macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v5.1.0
@@ -33,11 +36,11 @@ jobs:
         with:
           go-version: ''
           cache: true
-          cache-dependency-path: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ matrix.module == 'all' && '**/go.mod' || format('{0}/go.mod', matrix.module) }}
 
       - name: Test
-        run: go test -count=1 -race ./...
-        working-directory: ${{ matrix.module }}
+        run: go test -count=1 -race ${{ matrix.module == 'all' && './coreutils/... ./shcoreutils/... ./fsx/...' || './...' }}
+        working-directory: ${{ matrix.module == 'all' && '.' || matrix.module }}
 
   lint:
     runs-on: blacksmith-2vcpu-ubuntu-2404-arm
