@@ -1,7 +1,7 @@
-charm.land/turtle/coreutils v0.3.2 h1:u9FrPGB6Yg7M4ldtuULOnrfTXHQWZBhXrmo35+pX6B8=
-charm.land/turtle/coreutils v0.3.2/go.mod h1:3x1PAyHxxJek5iQEQZG2JkHPxnoRlNNbVh3zGaGnHlU=
-charm.land/turtle/fsx v0.2.0 h1:LafRqO30cQvnpBru8PkJCgyflozwLlBtsGWPxNyHTXg=
-charm.land/turtle/fsx v0.2.0/go.mod h1:Z+4npHHcle4TAFLmNSvZi7p17/aJp4fK6NHyIuYhfm4=
+charm.land/turtle/coreutils v0.4.0 h1:rL7XemgydkriDa1ybli6Ay/BZw3OXmHtq22B/8tLvQo=
+charm.land/turtle/coreutils v0.4.0/go.mod h1:GMtrwYFdmBnCv/UHZBjegAdhkexRZJUSke2XLXJB6Kc=
+charm.land/turtle/fsx v0.3.0 h1:uIB0hGaKId+zC17z7sqUSYfexcTTLJ/5Vsn9Ypsn+I8=
+charm.land/turtle/fsx v0.3.0/go.mod h1:Z+4npHHcle4TAFLmNSvZi7p17/aJp4fK6NHyIuYhfm4=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
 github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
 github.com/go-quicktest/qt v1.102.0 h1:HSQxCeh5YZH3EL3W39ixjtyaEhcWSXQHtHnMBzSs474=
