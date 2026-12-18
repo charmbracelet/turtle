@@ -5,15 +5,21 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: ${{ matrix.module }} (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
+    env:
+      TEST_MODULE: ${{ matrix.module }}
     strategy:
       fail-fast: false
       matrix:
         os: [linux, macos, windows]
-        module: [coreutils, shcoreutils, fsx]
+        module: [coreutils, shcoreutils]
         include:
           - os: linux
             runner: blacksmith-2vcpu-ubuntu-2404-arm
@@ -21,7 +27,7 @@ jobs:
             runner: blacksmith-6vcpu-macos-latest
           - os: windows
             runner: blacksmith-2vcpu-windows-2025
-    steps:
+    steps: &test-steps
       - name: Checkout
         uses: actions/checkout@v5.1.0
 
@@ -33,17 +39,60 @@ jobs:
         with:
           go-version: ''
           cache: true
-          cache-dependency-path: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ env.TEST_MODULE }}/go.mod
 
       - name: Test
         run: go test -count=1 -race ./...
-        working-directory: ${{ matrix.module }}
+        working-directory: ${{ env.TEST_MODULE }}
+
+  # Separate jobs keep each required check name even when fsx is skipped.
+  fsx-linux:
+    name: fsx (linux)
+    needs: lint
+    if: &run-fsx ${{ !cancelled() && needs.lint.outputs.skip_fsx != 'true' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    env: &fsx-env
+      TEST_MODULE: fsx
+    steps: *test-steps
+
+  fsx-macos:
+    name: fsx (macos)
+    needs: lint
+    if: *run-fsx
+    runs-on: blacksmith-6vcpu-macos-latest
+    env: *fsx-env
+    steps: *test-steps
+
+  fsx-windows:
+    name: fsx (windows)
+    needs: lint
+    if: *run-fsx
+    runs-on: blacksmith-2vcpu-windows-2025
+    env: *fsx-env
+    steps: *test-steps
 
   lint:
     runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    outputs:
+      skip_fsx: ${{ steps.paths.outputs.skip_fsx }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5.1.0
+        with:
+          fetch-depth: 2
+
+      - name: Check fsx inputs
+        id: paths
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Neither sibling's Go source feeds fsx. Keep all workspace manifests.
+          if git diff --quiet --no-renames "$BASE" HEAD -- . \
+            ':!AGENTS.md' ':!README.md' ':!fsx/README.md' \
+            ':!coreutils/*.go' ':!coreutils/*.md' ':!shcoreutils/*.go' ':!shcoreutils/*.md'; then
+            echo 'skip_fsx=true' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup Mise
         uses: jdx/mise-action@v2.4.4
