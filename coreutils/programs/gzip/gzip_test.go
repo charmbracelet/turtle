@@ -192,6 +192,32 @@ func TestGzipCompresses(t *testing.T) {
 			t.Errorf("stored ModTime = %v, want %v", header.ModTime, mtime)
 		}
 	})
+
+	t.Run("the last of -N and -n wins", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			args     []string
+			wantName string
+			wantTime time.Time
+		}{
+			{"-N after -n stores the name and time", []string{"-n", "-N"}, "a.txt", mtime},
+			{"-n after -N hides the name and time", []string{"-N", "-n"}, "", time.Time{}},
+		}
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				fsys := fsx.MemoryFS{"a.txt": {Data: []byte("alpha\n"), Mode: 0o644, ModTime: mtime}}
+				_, fsys = run(t, New, fsys, nil, nil, append(test.args, "a.txt")...)
+
+				header := readHeader(t, fsys, "a.txt.gz")
+				if header.Name != test.wantName {
+					t.Errorf("stored Name = %q, want %q", header.Name, test.wantName)
+				}
+				if !header.ModTime.Equal(test.wantTime) {
+					t.Errorf("stored ModTime = %v, want %v", header.ModTime, test.wantTime)
+				}
+			})
+		}
+	})
 }
 
 func TestGzipOptions(t *testing.T) {
@@ -354,6 +380,11 @@ func TestGzipUsage(t *testing.T) {
 		{"a long option with a value it doesn't take", []string{"--force=yes"}, "gzip: option '--force=yes' doesn't allow an argument\nTry 'gzip --help' for more information.\n"},
 		{"-S without an argument", []string{"-S"}, "gzip: option requires an argument -- 'S'\nTry 'gzip --help' for more information.\n"},
 		{"--suffix without an argument", []string{"--suffix"}, "gzip: option '--suffix' requires an argument\nTry 'gzip --help' for more information.\n"},
+		{"an empty suffix", []string{"-S", "", "a.txt"}, "gzip: '': invalid suffix\n"},
+		{"an empty long suffix", []string{"--suffix=", "a.txt"}, "gzip: '': invalid suffix\n"},
+		{"a suffix with a slash", []string{"-S", "a/b", "a.txt"}, "gzip: suffix contains '/'\n"},
+		{"a slash suffix before --help", []string{"-S", "/", "--help"}, "gzip: suffix contains '/'\n"},
+		{"a long slash suffix before --version", []string{"--suffix=/", "--version"}, "gzip: suffix contains '/'\n"},
 	}
 
 	for _, test := range tests {
@@ -555,6 +586,28 @@ func TestGunzipSuffixes(t *testing.T) {
 			t.Errorf("exit = %d, want 0 (%s)", res.exit, res.stderr)
 		}
 		wantData(t, fsys, map[string]string{"sub/named.txt": "alpha\n"}, "sub/a.gz")
+	})
+
+	t.Run("the last of -N and -n picks the restored name", func(t *testing.T) {
+		tests := []struct {
+			name string
+			args []string
+			out  string
+		}{
+			{"-N after -n restores the stored name", []string{"-n", "-N"}, "named.txt"},
+			{"-n after -N uses the suffix name", []string{"-N", "-n"}, "a"},
+		}
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				fsys := fsx.MemoryFS{"a.gz": {Data: []byte(gz(t, "named.txt", mtime, "alpha\n")), Mode: 0o644}}
+				res, fsys := run(t, Gunzip, fsys, nil, nil, append(test.args, "a.gz")...)
+
+				if res.exit != 0 {
+					t.Errorf("exit = %d, want 0 (%s)", res.exit, res.stderr)
+				}
+				wantData(t, fsys, map[string]string{test.out: "alpha\n"}, "a.gz")
+			})
+		}
 	})
 
 	t.Run("-N refuses a stored name equal to the compressed input", func(t *testing.T) {
@@ -1011,6 +1064,38 @@ func TestGzipInfo(t *testing.T) {
 			t.Errorf("exit = %d, want 0", res.exit)
 		}
 		wantData(t, fsys, map[string]string{"a.txt": "alpha\n"})
+	})
+
+	t.Run("informational options stop before later errors", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			args    []string
+			wantOut string
+			wantErr string
+			exit    int
+		}{
+			{"-h before an invalid option", []string{"-h", "-Z"}, "Usage: gzip ", "", 0},
+			{"-V before an invalid option", []string{"-V", "--bogus"}, "gzip (charm.land/turtle/coreutils) ", "", 0},
+			{"-h before an empty suffix", []string{"-S", "", "-h"}, "Usage: gzip ", "", 0},
+			{"a slash suffix before -h", []string{"-S", "/", "-h"}, "", "gzip: suffix contains '/'\n", 1},
+			{"an invalid option before -h", []string{"-Z", "-h"}, "", "gzip: invalid option -- 'Z'\nTry 'gzip --help' for more information.\n", 1},
+		}
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				res, fsys := run(t, New, testFS(), nil, nil, test.args...)
+
+				if res.exit != test.exit {
+					t.Errorf("exit = %d, want %d (%s)", res.exit, test.exit, res.stderr)
+				}
+				if !strings.HasPrefix(res.stdout, test.wantOut) {
+					t.Errorf("stdout = %q, want it to start with %q", res.stdout, test.wantOut)
+				}
+				if res.stderr != test.wantErr {
+					t.Errorf("stderr = %q, want %q", res.stderr, test.wantErr)
+				}
+				wantData(t, fsys, map[string]string{"a.txt": "alpha\n"})
+			})
+		}
 	})
 }
 
