@@ -723,7 +723,7 @@ func formatL(s string, width int) string {
 	var b strings.Builder
 	col := 0
 	write := func(str string) {
-		if width > 0 && col+len(str) > width {
+		if width > 0 && col+len(str)+1 > width {
 			b.WriteString("\\\n")
 			col = 0
 		}

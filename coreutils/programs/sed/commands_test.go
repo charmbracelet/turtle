@@ -471,13 +471,19 @@ func TestRunLineCommands(t *testing.T) {
 			Name:  "l folds long lines",
 			Stdin: strings.NewReader(strings.Repeat("x", 75) + "\n"),
 			Args:  []string{"l;d"},
-			Want:  strings.Repeat("x", 70) + "\\\n" + strings.Repeat("x", 5) + "$\n",
+			Want:  strings.Repeat("x", 69) + "\\\n" + strings.Repeat("x", 6) + "$\n",
+		},
+		{
+			Name:  "l folds escaped text by its output width",
+			Stdin: strings.NewReader(strings.Repeat("\\", 6) + "\n"),
+			Args:  []string{"l10;d"},
+			Want:  strings.Repeat("\\", 9) + "\n" + strings.Repeat("\\", 4) + "$\n",
 		},
 		{
 			Name:  "l takes a wrap width as its argument",
 			Stdin: strings.NewReader(strings.Repeat("x", 15) + "\n"),
 			Args:  []string{"l10;d"},
-			Want:  strings.Repeat("x", 10) + "\\\n" + strings.Repeat("x", 5) + "$\n",
+			Want:  strings.Repeat("x", 9) + "\\\n" + strings.Repeat("x", 6) + "$\n",
 		},
 		{
 			Name:  "l with a zero width doesn't fold",
@@ -1586,19 +1592,19 @@ func TestRunLineLength(t *testing.T) {
 			Name:  "-l sets the wrap width of l",
 			Stdin: strings.NewReader(long + "\n"),
 			Args:  []string{"-l", "5", "l;d"},
-			Want:  "xxxxx\\\nxxxxx\\\nxx$\n",
+			Want:  "xxxx\\\nxxxx\\\nxxxx$\n",
 		},
 		{
 			Name:  "-l takes an attached width",
 			Stdin: strings.NewReader(long + "\n"),
 			Args:  []string{"-l5", "l;d"},
-			Want:  "xxxxx\\\nxxxxx\\\nxx$\n",
+			Want:  "xxxx\\\nxxxx\\\nxxxx$\n",
 		},
 		{
 			Name:  "the --line-length long form sets the wrap width",
 			Stdin: strings.NewReader(long + "\n"),
 			Args:  []string{"--line-length=5", "l;d"},
-			Want:  "xxxxx\\\nxxxxx\\\nxx$\n",
+			Want:  "xxxx\\\nxxxx\\\nxxxx$\n",
 		},
 		{
 			Name:  "a zero width leaves the output unfolded",
@@ -1610,7 +1616,7 @@ func TestRunLineLength(t *testing.T) {
 			Name:  "the width of the l command wins over -l",
 			Stdin: strings.NewReader(long + "\n"),
 			Args:  []string{"-l", "5", "l10;d"},
-			Want:  "xxxxxxxxxx\\\nxx$\n",
+			Want:  "xxxxxxxxx\\\nxxx$\n",
 		},
 		{
 			Name:     "-l without a value is a usage error",
