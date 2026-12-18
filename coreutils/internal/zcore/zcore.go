@@ -504,6 +504,11 @@ func (r *run) decompressFile(ctx context.Context, operand string) {
 		r.fail(operand, decodeError(err))
 		return
 	}
+	if err := file.Close(); err != nil {
+		r.remove(out)
+		r.fail(operand, err)
+		return
+	}
 
 	r.copyAttrs(out, fi, mtime)
 	if !r.opts.Keep {
