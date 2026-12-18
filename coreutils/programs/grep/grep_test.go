@@ -453,10 +453,10 @@ func TestRunOptionL(t *testing.T) {
 			want:  "a\n",
 		},
 		{
-			name:  "last output option wins",
+			name:  "list wins over count",
 			args:  []string{"-l", "-c", "foo"},
 			stdin: bytes.NewBufferString("foo\n"),
-			want:  "1\n",
+			want:  "(standard input)\n",
 		},
 		{
 			name:  "long option",

@@ -862,6 +862,57 @@ func TestRunFilesWithoutMatch(t *testing.T) {
 	}
 }
 
+func TestRunOutputPrecedence(t *testing.T) {
+	files := fsx.MemoryFS{"a": {Data: []byte("foo\n")}, "b": {Data: []byte("bar\n")}}
+	tests := []runTestArgs{
+		{
+			name:  "quiet wins over list",
+			args:  []string{"-q", "-l", "foo", "a"},
+			files: files,
+		},
+		{
+			name:  "quiet wins over count",
+			args:  []string{"-c", "-q", "foo", "a"},
+			files: files,
+		},
+		{
+			name:  "list wins over count",
+			args:  []string{"-c", "-l", "foo", "a"},
+			files: files,
+			want:  "a\n",
+		},
+		{
+			name:  "last of l and L wins",
+			args:  []string{"-l", "-L", "foo", "a", "b"},
+			files: files,
+			want:  "b\n",
+		},
+		{
+			name:  "l wins over an earlier L",
+			args:  []string{"-L", "-l", "foo", "a", "b"},
+			files: files,
+			want:  "a\n",
+		},
+		{
+			name:  "L wins over count",
+			args:  []string{"-c", "-L", "foo", "a", "b"},
+			files: files,
+			want:  "b\n",
+		},
+		{
+			name:  "count after L does not override it",
+			args:  []string{"-L", "-c", "foo", "a", "b"},
+			files: files,
+			want:  "b\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			runTest(t, test)
+		})
+	}
+}
+
 func TestRunColor(t *testing.T) {
 	tests := []struct {
 		name     string

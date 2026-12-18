@@ -213,7 +213,9 @@ func parseFlags(args []string) (options, []string, error) {
 			}
 			opts.after, opts.before, opts.contextGiven = n, n, true
 		case 'c':
-			opts.output = 'c'
+			if opts.output == 'o' || opts.output == 'c' {
+				opts.output = 'c'
+			}
 		case 'D':
 			switch value {
 			case "read":
@@ -256,9 +258,13 @@ func parseFlags(args []string) (options, []string, error) {
 		case 'i', 'y':
 			opts.ignoreCase = true
 		case 'L':
-			opts.output = 'L'
+			if opts.output != 'q' {
+				opts.output = 'L'
+			}
 		case 'l':
-			opts.output = 'l'
+			if opts.output != 'q' {
+				opts.output = 'l'
+			}
 		case 'm':
 			n, err := count(value, true)
 			if err != nil {
