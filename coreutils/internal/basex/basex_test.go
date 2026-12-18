@@ -2,6 +2,7 @@ package basex
 
 import (
 	"bytes"
+	"encoding/base32"
 	"encoding/base64"
 	"fmt"
 	"testing"
@@ -145,6 +146,44 @@ func TestDecodePartial(t *testing.T) {
 			}
 			if !test.invalid && err != nil {
 				t.Errorf("Decode() error = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func TestDecode32Batch(t *testing.T) {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+	src := make([]byte, 8*1024)
+	seed := uint64(1)
+	for i := range src {
+		seed = seed*6364136223846793005 + 1442695040888963407
+		src[i] = alphabet[seed>>59]
+	}
+	dst := make([]byte, len(src)/8*5)
+	if !decode32Batch(dst, src) {
+		t.Fatal("decode32Batch() = false, want true")
+	}
+	want := make([]byte, base32.StdEncoding.DecodedLen(len(src)))
+	n, err := base32.StdEncoding.Decode(want, src)
+	if err != nil {
+		t.Fatalf("base32.Decode() error = %v, want nil", err)
+	}
+	if !bytes.Equal(dst, want[:n]) {
+		t.Error("decode32Batch() output differs from encoding/base32")
+	}
+	for _, test := range []struct {
+		name  string
+		input string
+	}{
+		{"padded", "MZXW6==="},
+		{"lowercase", "mzxw6ytb"},
+		{"space", "MZXW6YT "},
+		{"short", "MZXW6YT"},
+		{"empty", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if decode32Batch(dst, []byte(test.input)) {
+				t.Errorf("decode32Batch(%q) = true, want false", test.input)
 			}
 		})
 	}
