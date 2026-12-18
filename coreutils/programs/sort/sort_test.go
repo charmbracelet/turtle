@@ -513,6 +513,24 @@ func TestRunDictionary(t *testing.T) {
 			Args:  []string{"-d"},
 			Want:  "a b\nab\n",
 		},
+		{
+			Name:  "nonprinting keeps dictionary tabs",
+			Stdin: strings.NewReader("x\ty\nx y\n"),
+			Args:  []string{"-d", "-i"},
+			Want:  "x\ty\nx y\n",
+		},
+		{
+			Name:  "nonprinting drops other dictionary controls",
+			Stdin: strings.NewReader("a\x01c\nab\n"),
+			Args:  []string{"-d", "-i"},
+			Want:  "ab\na\x01c\n",
+		},
+		{
+			Name:  "folded dictionary tabs survive nonprinting",
+			Stdin: strings.NewReader("x\ty\nX Y\n"),
+			Args:  []string{"-d", "-i", "-f"},
+			Want:  "x\ty\nX Y\n",
+		},
 	}
 
 	testutil.Run(t, New, tests)

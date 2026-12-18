@@ -29,10 +29,16 @@ func refTransform(ord ordering, key []byte) []byte {
 			out = append(out, key[i-1])
 			continue
 		}
-		if ord.dictionary && r != ' ' && r != '\t' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			continue
-		}
-		if ord.ignoreNonPrint && !unicode.IsPrint(r) {
+		if ord.dictionary {
+			if r != ' ' && r != '\t' {
+				if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+					continue
+				}
+				if ord.ignoreNonPrint && !unicode.IsPrint(r) {
+					continue
+				}
+			}
+		} else if ord.ignoreNonPrint && !unicode.IsPrint(r) {
 			continue
 		}
 		if ord.foldCase {
@@ -255,6 +261,42 @@ func ordName(ord ordering) string {
 		}
 	}
 	return name
+}
+
+// TestDictionaryIgnoreNonPrintMatchesGNU pins the GNU order of a few keys
+// under -d -i in the C locale, where dictionary order keeps blanks even
+// though -i treats a tab as nonprinting.
+func TestDictionaryIgnoreNonPrintMatchesGNU(t *testing.T) {
+	di := ordering{dictionary: true, ignoreNonPrint: true}
+	tests := []struct {
+		name string
+		ord  ordering
+		a, b string
+		want int
+	}{
+		{"tab before space", di, "x\ty", "x y", -1},
+		{"tab before letter", di, "x\ty", "xy", -1},
+		{"space before letter", di, "a b", "ab", -1},
+		{"control dropped", di, "a\x01c", "ac", 0},
+		{"control ignored against letter", di, "a\x01b", "ab", 0},
+		{"tab ignored without d", ordering{ignoreNonPrint: true}, "x\ty", "xy", 0},
+		{"tab kept with fold", ordering{dictionary: true, ignoreNonPrint: true, foldCase: true}, "x\ty", "X\tY", 0},
+		{"folded tab before space", ordering{dictionary: true, ignoreNonPrint: true, foldCase: true}, "x\ty", "X Y", -1},
+		{"space after tab", di, "x\t y", "x \ty", -1},
+		{"vertical tab dropped", di, "a\vb", "ab", 0},
+		{"delete dropped", di, "a\x7fb", "ab", 0},
+		{"newline dropped in a record", di, "a\nb", "ab", 0},
+		{"fold does not lower", ordering{dictionary: true, ignoreNonPrint: true, foldCase: true}, "a", "A", 0},
+		{"reverse tab order", ordering{dictionary: true, ignoreNonPrint: true, reverse: true}, "x\ty", "x y", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := cmp.Compare(tt.ord.compare([]byte(tt.a), []byte(tt.b)), 0)
+			if got != tt.want {
+				t.Fatalf("compare(%q, %q) = %d, want %d", tt.a, tt.b, got, tt.want)
+			}
+		})
+	}
 }
 
 func TestReadText(t *testing.T) {

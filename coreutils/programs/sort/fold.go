@@ -51,10 +51,16 @@ func (ord ordering) table() *foldTable {
 	return &foldTables[i]
 }
 
-// keeps reports whether the rune r is significant.
+// keeps reports whether the rune r is significant. Dictionary order keeps
+// blanks, including a tab, even when -i treats them as nonprinting.
 func (t *foldTable) keeps(r rune) bool {
-	if t.dictionary && r != ' ' && r != '\t' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-		return false
+	if t.dictionary {
+		if r == ' ' || r == '\t' {
+			return true
+		}
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
 	}
 	return !t.ignoreNonPrint || unicode.IsPrint(r)
 }
