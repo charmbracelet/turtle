@@ -156,7 +156,7 @@ func (p *Prog) check(ctx context.Context, in input.Input, opts options) error {
 			}
 			if disorder {
 				if opts.check == 'c' {
-					stdopts.Errorf(p.Runtime, "sort", "%s:%d: disorder: %s", name, number, cur.data)
+					p.disorder(name, number, cur.data, opts.zeroTerminated)
 				}
 				return &coreutils.ExitError{Code: 1}
 			}
@@ -172,6 +172,19 @@ func (p *Prog) check(ctx context.Context, in input.Input, opts options) error {
 		return p.readError(ctx, in, err)
 	}
 	return nil
+}
+
+// disorder reports a disordered record, terminated by the record delimiter
+// like the record it shows: a NUL with -z, and a newline otherwise.
+func (p *Prog) disorder(name string, number int, line []byte, zero bool) {
+	if p.Runtime.Stderr == nil {
+		return
+	}
+	end := "\n"
+	if zero {
+		end = "\x00"
+	}
+	fmt.Fprintf(p.Runtime.Stderr, "sort: %s:%d: disorder: %s%s", name, number, line, end)
 }
 
 // readText reads a whole input.

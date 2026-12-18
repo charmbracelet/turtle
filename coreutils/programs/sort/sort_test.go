@@ -816,7 +816,14 @@ func TestRunZeroTerminated(t *testing.T) {
 			Name:     "a disordered input fails the check",
 			Stdin:    strings.NewReader("b\x00a\x00"),
 			Args:     []string{"-z", "-c"},
-			WantErr:  "sort: -:2: disorder: a\n",
+			WantErr:  "sort: -:2: disorder: a\x00",
+			WantExit: 1,
+		},
+		{
+			Name:     "a disorder record keeps its newlines",
+			Stdin:    strings.NewReader("z\x00b\nx\x00"),
+			Args:     []string{"-z", "-c"},
+			WantErr:  "sort: -:2: disorder: b\nx\x00",
 			WantExit: 1,
 		},
 		{
