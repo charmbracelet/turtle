@@ -1116,6 +1116,31 @@ func TestRunColor(t *testing.T) {
 				"\x1b[01;31m\x1b[Kfoo\x1b[m\x1b[K" + "\n",
 		},
 		{
+			name:  "empty label keeps its color span",
+			args:  []string{"--color=always", "-H", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want: "\x1b[35m\x1b[K\x1b[m\x1b[K" + "\x1b[36m\x1b[K:\x1b[m\x1b[K" +
+				"\x1b[01;31m\x1b[Kfoo\x1b[m\x1b[K" + "\n",
+		},
+		{
+			name:  "empty label keeps its color span with file names",
+			args:  []string{"--color=always", "-l", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "\x1b[35m\x1b[K\x1b[m\x1b[K\n",
+		},
+		{
+			name:  "empty label keeps its color span with counts",
+			args:  []string{"--color=always", "-c", "-H", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "\x1b[35m\x1b[K\x1b[m\x1b[K" + "\x1b[36m\x1b[K:\x1b[m\x1b[K1\n",
+		},
+		{
+			name:  "NUL file separator is not colored",
+			args:  []string{"--color=always", "-H", "-Z", "foo", "a"},
+			files: fsx.MemoryFS{"a": {Data: []byte("foo\n")}},
+			want:  "\x1b[35m\x1b[Ka\x1b[m\x1b[K\x00" + "\x1b[01;31m\x1b[Kfoo\x1b[m\x1b[K\n",
+		},
+		{
 			name:  "matches of inverted leading context",
 			args:  []string{"--color=always", "-v", "-B", "1", "foo"},
 			stdin: bytes.NewBufferString("foo\nbar\n"),

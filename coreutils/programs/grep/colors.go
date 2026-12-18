@@ -137,6 +137,16 @@ func (c *colors) colorize(seq, s string) string {
 	return c.start(seq) + s + c.end()
 }
 
+// fieldText returns a prefix field colored, keeping the color span of an
+// empty field such as an empty label.
+func (c *colors) fieldText(which byte, text string) string {
+	seq := c.fieldColor(which)
+	if c != nil && seq != "" && text == "" {
+		return c.start(seq) + c.end()
+	}
+	return c.colorize(seq, text)
+}
+
 // sepColor colors a separator between the fields and the groups of lines.
 func (c *colors) sepColor(s string) string {
 	if c == nil {
