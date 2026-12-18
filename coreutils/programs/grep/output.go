@@ -2,6 +2,7 @@ package grep
 
 import (
 	"bytes"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -46,7 +47,7 @@ func newFilePrinter(p *Prog, m *matcher, in searchInput, opts options, multiple 
 		// an input all start at the same column, like GNU grep does with
 		// the size of the input.
 		if size, ok := p.inputSize(in); ok {
-			if opts.lineNum {
+			if opts.lineNum && size < math.MaxInt64 {
 				// The line numbers start at one.
 				size++
 			}
@@ -55,7 +56,9 @@ func newFilePrinter(p *Prog, m *matcher, in searchInput, opts options, multiple 
 				size /= 10
 			}
 		} else {
-			w.numWidth = 20
+			// Match GNU grep's width for unknown input sizes: the 19 decimal
+			// digits of a signed 64-bit integer (INTMAX_MAX / off_t max).
+			w.numWidth = 19
 		}
 	}
 	return w

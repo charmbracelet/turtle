@@ -114,9 +114,20 @@ func (s *searcher) scanLines(ctx context.Context, r io.Reader) error {
 }
 
 // inputSize returns the size of a regular input, which -T aligns its
-// numbers on. The standard input and the other files report none.
+// numbers on. Non-regular streams such as pipes report none.
 func (p *Prog) inputSize(in searchInput) (int64, bool) {
-	if in.stdin || p.FS == nil {
+	if in.stdin {
+		f, ok := p.Stdin.(interface{ Stat() (fs.FileInfo, error) })
+		if !ok {
+			return 0, false
+		}
+		fi, err := f.Stat()
+		if err != nil || !fi.Mode().IsRegular() {
+			return 0, false
+		}
+		return fi.Size(), true
+	}
+	if p.FS == nil {
 		return 0, false
 	}
 	fi, err := fs.Stat(p.FS, in.fsName)

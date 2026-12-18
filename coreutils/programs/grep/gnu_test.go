@@ -476,12 +476,66 @@ func TestRunPrefixes(t *testing.T) {
 			want:  "1:0:\tfoo\n",
 		},
 		{
-			// The numbers of an input of unknown size, like the standard
-			// input, take the widest width, like GNU grep does.
+			// The numbers of an input of unknown size, like a piped standard
+			// input, pad to 19 columns like GNU grep does.
 			name:  "initial tab on the standard input",
 			args:  []string{"-n", "-T", "foo"},
 			stdin: bytes.NewBufferString("foo\n"),
-			want:  "                   1:\tfoo\n",
+			want:  "                  1:\tfoo\n",
+		},
+		{
+			name:  "initial tab byte offset on the standard input",
+			args:  []string{"-b", "-T", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "                  0:\tfoo\n",
+		},
+		{
+			name:  "initial tab line number and byte offset on the standard input",
+			args:  []string{"-n", "-b", "-T", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "                  1:                  0:\tfoo\n",
+		},
+		{
+			name:  "initial tab with filename and line number on the standard input",
+			args:  []string{"-H", "-n", "-T", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "(standard input):                  1:\tfoo\n",
+		},
+		{
+			name:  "initial tab with filename only on the standard input",
+			args:  []string{"-H", "-T", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "(standard input):\tfoo\n",
+		},
+		{
+			name:  "initial tab with filename on a named file",
+			args:  []string{"-H", "-n", "-T", "foo", "a"},
+			files: fsx.MemoryFS{"a": {Data: []byte("foo\n")}},
+			want:  "a:1:\tfoo\n",
+		},
+		{
+			name:  "initial tab with filename only on a named file",
+			args:  []string{"-H", "-T", "foo", "a"},
+			files: fsx.MemoryFS{"a": {Data: []byte("foo\n")}},
+			want:  "a:\tfoo\n",
+		},
+		{
+			name:  "initial tab pads line numbers to size plus one",
+			args:  []string{"-n", "-T", "a", "f"},
+			files: fsx.MemoryFS{"f": {Data: []byte("aaaaaaaa\n")}},
+			want:  " 1:\taaaaaaaa\n",
+		},
+		{
+			name:  "initial tab pads byte offsets to file size",
+			args:  []string{"-b", "-T", "a", "f"},
+			files: fsx.MemoryFS{"f": {Data: []byte("aaaaaaaa\n")}},
+			want:  "0:\taaaaaaaa\n",
+		},
+		{
+			name:  "initial tab pads byte offsets at ten bytes",
+			args:  []string{"-b", "-T", "a", "f"},
+			files: fsx.MemoryFS{"f": {Data: []byte("aaaaaaaaa\n")}},
+			want:  " 0:\taaaaaaaaa\n",
 		},
 		{
 			name:  "field order whatever the option order",
@@ -519,6 +573,54 @@ func TestRunPrefixes(t *testing.T) {
 			runTest(t, test)
 		})
 	}
+	t.Run("initial tab on regular file stdin", func(t *testing.T) {
+		fsys := fsx.MemoryFS{
+			"a":     {Data: []byte("foo\n")},
+			"b":     {Data: []byte("aaaaaaaa\n")},
+			"blank": {Data: []byte("\n")},
+			"empty": {Data: []byte{}},
+		}
+		for _, tc := range []struct {
+			name     string
+			file     string
+			args     []string
+			want     string
+			wantCode int
+		}{
+			{"short file -n", "a", []string{"-n", "-T", "foo"}, "1:\tfoo\n", 0},
+			{"short file -n -b", "a", []string{"-n", "-b", "-T", "foo"}, "1:0:\tfoo\n", 0},
+			{"short file -H -n", "a", []string{"-H", "-n", "-T", "foo"}, "(standard input):1:\tfoo\n", 0},
+			{"explicit dash operand", "a", []string{"-n", "-T", "foo", "-"}, "1:\tfoo\n", 0},
+			{"nine byte file -n", "b", []string{"-n", "-T", "a"}, " 1:\taaaaaaaa\n", 0},
+			{"nine byte file -b", "b", []string{"-b", "-T", "a"}, "0:\taaaaaaaa\n", 0},
+			{"empty matching line has no tab", "blank", []string{"-n", "-T", "^$"}, "1:\n", 0},
+			{"empty regular file", "empty", []string{"-n", "-T", "foo"}, "", 1},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f, err := fsys.Open(tc.file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				stdout := new(bytes.Buffer)
+				stderr := new(bytes.Buffer)
+				rt := &coreutils.Runtime{Stdin: f, Stdout: stdout, Stderr: stderr}
+				err = New(rt).Run(t.Context(), tc.args...)
+				code := 0
+				if exitErr, ok := errors.AsType[*coreutils.ExitError](err); ok {
+					code = exitErr.Code
+				} else if err != nil {
+					t.Fatalf("Run() error = %v (stderr = %q)", err, stderr.String())
+				}
+				if code != tc.wantCode {
+					t.Errorf("Run() exit code = %d, want %d", code, tc.wantCode)
+				}
+				if got := stdout.String(); got != tc.want {
+					t.Errorf("Run() stdout = %q, want %q", got, tc.want)
+				}
+			})
+		}
+	})
 }
 
 func TestRunContext(t *testing.T) {
