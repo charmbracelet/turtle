@@ -498,6 +498,9 @@ func TestGzipStdin(t *testing.T) {
 		if got := gunzipAll(t, res.stdout); got != "alpha\n" {
 			t.Errorf("round-trip = %q, want alpha\\n", got)
 		}
+		if header := headerOf(t, []byte(res.stdout)); !header.ModTime.IsZero() || header.Name != "" {
+			t.Errorf("header = %+v, want no name or time", header)
+		}
 	})
 
 	t.Run("a dash operand reads the standard input", func(t *testing.T) {
@@ -510,6 +513,51 @@ func TestGzipStdin(t *testing.T) {
 			t.Errorf("round-trip = %q, want alpha\\n", got)
 		}
 		wantData(t, fsys, map[string]string{"a.txt": "alpha\n"})
+	})
+
+	t.Run("a regular stdin file stores its timestamp", func(t *testing.T) {
+		tests := []struct {
+			name string
+			args []string
+			want time.Time
+		}{
+			{"default stores the timestamp", nil, mtime},
+			{"-n omits the timestamp", []string{"-n"}, time.Time{}},
+		}
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				f, err := os.CreateTemp(t.TempDir(), "stdin")
+				if err != nil {
+					t.Fatalf("CreateTemp() error = %v", err)
+				}
+				defer f.Close()
+				if _, err := io.WriteString(f, "alpha\n"); err != nil {
+					t.Fatalf("WriteString() error = %v", err)
+				}
+				if err := os.Chtimes(f.Name(), mtime, mtime); err != nil {
+					t.Fatalf("Chtimes() error = %v", err)
+				}
+				if _, err := f.Seek(0, io.SeekStart); err != nil {
+					t.Fatalf("Seek() error = %v", err)
+				}
+
+				res, _ := run(t, New, testFS(), f, nil, test.args...)
+
+				if res.exit != 0 {
+					t.Errorf("exit = %d, want 0 (%s)", res.exit, res.stderr)
+				}
+				header := headerOf(t, []byte(res.stdout))
+				if header.Name != "" {
+					t.Errorf("stored Name = %q, want none", header.Name)
+				}
+				if !header.ModTime.Equal(test.want) {
+					t.Errorf("stored ModTime = %v, want %v", header.ModTime, test.want)
+				}
+				if got := gunzipAll(t, res.stdout); got != "alpha\n" {
+					t.Errorf("round-trip = %q, want alpha\\n", got)
+				}
+			})
+		}
 	})
 
 	t.Run("the standard input is restored", func(t *testing.T) {
@@ -1257,6 +1305,17 @@ func TestGzipWindowsPaths(t *testing.T) {
 	if _, ok := fsys["sub/c.txt.gz"]; !ok {
 		t.Errorf("files = %v, want sub/c.txt.gz", names(fsys))
 	}
+}
+
+// headerOf returns the header of a gzip stream.
+func headerOf(t *testing.T, data []byte) gzip.Header {
+	t.Helper()
+
+	reader, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("gzip.NewReader() error = %v", err)
+	}
+	return reader.Header
 }
 
 // readHeader reads the header of the gzip file at name.

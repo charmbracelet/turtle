@@ -276,7 +276,7 @@ func (r *run) stdio(ctx context.Context) error {
 	}
 
 	if !r.opts.Decompress && !r.opts.Test {
-		n, err := r.compress(ctx, r.stdout(), r.rt.Stdin, "", time.Time{})
+		n, err := r.compress(ctx, r.stdout(), r.rt.Stdin, "", r.stdinMtime())
 		if err != nil {
 			return r.streamError(ctx, "", err)
 		}
@@ -294,6 +294,20 @@ func (r *run) stdio(ctx context.Context) error {
 		return r.streamError(ctx, "", err)
 	}
 	return nil
+}
+
+// stdinMtime returns the modification time of the standard input when it is a
+// regular file, so compressed stdin keeps its timestamp as GNU gzip does.
+func (r *run) stdinMtime() time.Time {
+	f, ok := r.rt.Stdin.(interface{ Stat() (fs.FileInfo, error) })
+	if !ok {
+		return time.Time{}
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return time.Time{}
+	}
+	return fi.ModTime()
 }
 
 // fileToStdout writes a file operand to the standard output, compressing it.
@@ -523,8 +537,8 @@ func (r *run) decompressNames(operand string) (in, out string, err error) {
 }
 
 // compress writes the compressed form of src into dst, returning how many
-// compressed bytes were written. The name and modification time are stored
-// unless -n is given, and when there is no file to name.
+// compressed bytes were written. Unless -n is given, the modification time is
+// stored, and the name too when one is given and fits in the header.
 func (r *run) compress(ctx context.Context, dst io.Writer, src io.Reader, name string, mtime time.Time) (int64, error) {
 	counter := &countingWriter{w: dst}
 	// flate writes in small pieces, so they're gathered before reaching dst.
@@ -533,8 +547,10 @@ func (r *run) compress(ctx context.Context, dst io.Writer, src io.Reader, name s
 	if err != nil {
 		return 0, err
 	}
-	if !r.opts.NoName && storeName(name) {
-		writer.Name = name
+	if !r.opts.NoName {
+		if storeName(name) {
+			writer.Name = name
+		}
 		writer.ModTime = mtime
 	}
 	_, err = copyCtx(ctx, writer, src)
