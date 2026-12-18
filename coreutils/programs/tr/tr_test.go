@@ -86,6 +86,13 @@ func TestRunTranslate(t *testing.T) {
 			Want:  "axb",
 		},
 		{
+			Name:    "an ambiguous octal escape is split",
+			Stdin:   strings.NewReader(" 0"),
+			Args:    []string{`\400`, "X"},
+			Want:    "XX",
+			WantErr: "tr: warning: the ambiguous octal escape \\400 is being\n\tinterpreted as the 2-byte sequence \\040, 0\n",
+		},
+		{
 			Name:  "an octal replacement is a single byte",
 			Stdin: strings.NewReader("abc"),
 			Args:  []string{"a", `\351`},

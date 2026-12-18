@@ -58,23 +58,32 @@ type Member struct {
 // characters, backslash escapes and octal sequences, c-c ranges, character
 // classes, equivalence classes and [x*n] repetitions.
 func Parse(s string) ([]Elem, error) {
+	elems, _, err := ParseWithWarnings(s)
+	return elems, err
+}
+
+// ParseWithWarnings parses s like Parse, also returning the warnings for the
+// ambiguous octal escapes whose value doesn't fit a byte, which are split
+// into two characters as GNU does.
+func ParseWithWarnings(s string) ([]Elem, []string, error) {
 	var elems []Elem
+	var warnings []string
 	for i := 0; i < len(s); {
-		elem, size, err := parseElem(s[i:])
+		elem, size, err := parseElem(s[i:], &warnings)
 		if err != nil {
-			return nil, err
+			return nil, warnings, err
 		}
 		// A range needs two single character endpoints. A trailing dash, or
 		// one followed by another construct, stays an ordinary character.
 		if elem.Kind == Char && i+size < len(s) && s[i+size] == '-' && i+size+1 < len(s) {
-			end, endSize, err := parseElem(s[i+size+1:])
+			end, endSize, err := parseElem(s[i+size+1:], &warnings)
 			if err != nil {
-				return nil, err
+				return nil, warnings, err
 			}
 			if end.Kind == Char {
 				if end.Char < elem.Char {
 					span := s[i : i+size+1+endSize]
-					return nil, fmt.Errorf("range-endpoints of %q are in reverse collating sequence order", span)
+					return nil, warnings, fmt.Errorf("range-endpoints of %q are in reverse collating sequence order", span)
 				}
 				elems = append(elems, rangeElems(elem, end)...)
 				i += size + 1 + endSize
@@ -84,7 +93,7 @@ func Parse(s string) ([]Elem, error) {
 		elems = append(elems, elem)
 		i += size
 	}
-	return elems, nil
+	return elems, warnings, nil
 }
 
 // rangeElems expands the range between two character elements, inclusive.
@@ -102,13 +111,18 @@ func rangeElems(start, end Elem) []Elem {
 
 // parseElem parses the element at the start of s, returning it with how many
 // bytes it takes.
-func parseElem(s string) (Elem, int, error) {
+func parseElem(s string, warnings *[]string) (Elem, int, error) {
 	if s[0] == '[' {
 		if elem, size, ok, err := parseBracket(s); ok || err != nil {
 			return elem, size, err
 		}
 	}
 	r, raw, size := parseChar(s)
+	if raw && size == 3 && len(s) >= 4 && isOctal(s[3]) && s[1] >= '4' {
+		*warnings = append(*warnings, fmt.Sprintf(
+			"the ambiguous octal escape \\%s is being\n\tinterpreted as the 2-byte sequence \\%03o, %c",
+			s[1:4], r, s[3]))
+	}
 	return Elem{Kind: Char, Char: r, Raw: raw}, size, nil
 }
 
@@ -222,8 +236,12 @@ func parseChar(s string) (r rune, raw bool, size int) {
 			for size < 4 && size < len(s) && isOctal(s[size]) {
 				size++
 			}
+			digits := s[1:size]
+			if len(digits) == 3 && digits[0] >= '4' {
+				digits, size = digits[:2], 3
+			}
 			v := 0
-			for _, c := range s[1:size] {
+			for _, c := range digits {
 				v = v*8 + int(c-'0')
 			}
 			return rune(v), true, size

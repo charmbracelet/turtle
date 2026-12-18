@@ -251,6 +251,16 @@ func TestParseErrors(t *testing.T) {
 	}
 }
 
+func TestParseWarnings(t *testing.T) {
+	_, warnings, err := ParseWithWarnings(`\400`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "the ambiguous octal escape \\400 is being\n\tinterpreted as the 2-byte sequence \\040, 0"; len(warnings) != 1 || warnings[0] != want {
+		t.Errorf("ParseWithWarnings() warnings = %q, want [%q]", warnings, want)
+	}
+}
+
 func TestExpand(t *testing.T) {
 	t.Run("characters in order", func(t *testing.T) {
 		elems, err := Parse(`a-cx`)
