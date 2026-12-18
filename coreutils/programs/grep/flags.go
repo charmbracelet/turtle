@@ -1,6 +1,7 @@
 package grep
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -186,6 +187,7 @@ matches a pattern.
 // parseFlags parses the options of grep.
 func parseFlags(args []string) (options, []string, error) {
 	opts := options{mode: 'B', output: 'o', maxCount: -1, groupSep: "--"}
+	var matcher byte
 	operands, err := optSet.Parse(expandContextArgs(args), func(opt rune, value string) error {
 		switch opt {
 		case 'A':
@@ -211,7 +213,9 @@ func parseFlags(args []string) (options, []string, error) {
 			}
 			opts.after, opts.before, opts.contextGiven = n, n, true
 		case 'c':
-			opts.output = 'c'
+			if opts.output == 'o' || opts.output == 'c' {
+				opts.output = 'c'
+			}
 		case 'D':
 			switch value {
 			case "read":
@@ -236,15 +240,15 @@ func parseFlags(args []string) (options, []string, error) {
 				return fmt.Errorf("invalid argument '%s' for '--directories'", value)
 			}
 		case 'E':
-			opts.mode = 'E'
+			return setMatcher(&opts, &matcher, 'E')
 		case 'e':
 			opts.patternLists = append(opts.patternLists, value)
 		case 'F':
-			opts.mode = 'F'
+			return setMatcher(&opts, &matcher, 'F')
 		case 'f':
 			opts.patternFiles = append(opts.patternFiles, value)
 		case 'G':
-			opts.mode = 'B'
+			return setMatcher(&opts, &matcher, 'B')
 		case 'H':
 			opts.filename = 1
 		case 'h':
@@ -254,9 +258,13 @@ func parseFlags(args []string) (options, []string, error) {
 		case 'i', 'y':
 			opts.ignoreCase = true
 		case 'L':
-			opts.output = 'L'
+			if opts.output != 'q' {
+				opts.output = 'L'
+			}
 		case 'l':
-			opts.output = 'l'
+			if opts.output != 'q' {
+				opts.output = 'l'
+			}
 		case 'm':
 			n, err := count(value, true)
 			if err != nil {
@@ -348,4 +356,15 @@ func parseFlags(args []string) (options, []string, error) {
 		return options{}, nil, err
 	}
 	return opts, operands, nil
+}
+
+// setMatcher selects a pattern syntax, refusing a change from one already
+// chosen.
+func setMatcher(opts *options, given *byte, mode byte) error {
+	if *given != 0 && *given != mode {
+		return errors.New("conflicting matchers specified")
+	}
+	*given = mode
+	opts.mode = mode
+	return nil
 }

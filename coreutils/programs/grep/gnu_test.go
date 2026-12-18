@@ -258,6 +258,22 @@ func TestRunOptionM(t *testing.T) {
 			wantCode: 1,
 		},
 		{
+			name:     "zero writes no count",
+			args:     []string{"-m", "0", "-c", "foo"},
+			stdin:    bytes.NewBufferString("foo\n"),
+			wantCode: 1,
+		},
+		{
+			name:     "zero skips missing files",
+			args:     []string{"-m", "0", "foo", "missing"},
+			wantCode: 1,
+		},
+		{
+			name:     "zero skips missing starting points",
+			args:     []string{"-m", "0", "-r", "foo", "missing"},
+			wantCode: 1,
+		},
+		{
 			name:  "minus one never stops",
 			args:  []string{"-m", "-1", "foo"},
 			stdin: bytes.NewBufferString("foo\nbar\nfoo\n"),
@@ -956,6 +972,72 @@ func TestRunFilesWithoutMatch(t *testing.T) {
 			want:     "a\n",
 			wantCode: 1,
 		},
+		{
+			name:     "zero max count still lists files",
+			args:     []string{"-m", "0", "-L", "foo", "a"},
+			files:    fsx.MemoryFS{"a": {Data: []byte("foo\n")}},
+			want:     "a\n",
+			wantCode: 1,
+		},
+		{
+			name:     "zero max count still reports missing files",
+			args:     []string{"-m", "0", "-L", "foo", "a", "missing"},
+			files:    fsx.MemoryFS{"a": {Data: []byte("foo\n")}},
+			want:     "a\n",
+			wantErr:  "grep: missing: file does not exist\n",
+			wantCode: 2,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			runTest(t, test)
+		})
+	}
+}
+
+func TestRunOutputPrecedence(t *testing.T) {
+	files := fsx.MemoryFS{"a": {Data: []byte("foo\n")}, "b": {Data: []byte("bar\n")}}
+	tests := []runTestArgs{
+		{
+			name:  "quiet wins over list",
+			args:  []string{"-q", "-l", "foo", "a"},
+			files: files,
+		},
+		{
+			name:  "quiet wins over count",
+			args:  []string{"-c", "-q", "foo", "a"},
+			files: files,
+		},
+		{
+			name:  "list wins over count",
+			args:  []string{"-c", "-l", "foo", "a"},
+			files: files,
+			want:  "a\n",
+		},
+		{
+			name:  "last of l and L wins",
+			args:  []string{"-l", "-L", "foo", "a", "b"},
+			files: files,
+			want:  "b\n",
+		},
+		{
+			name:  "l wins over an earlier L",
+			args:  []string{"-L", "-l", "foo", "a", "b"},
+			files: files,
+			want:  "a\n",
+		},
+		{
+			name:  "L wins over count",
+			args:  []string{"-c", "-L", "foo", "a", "b"},
+			files: files,
+			want:  "b\n",
+		},
+		{
+			name:  "count after L does not override it",
+			args:  []string{"-L", "-c", "foo", "a", "b"},
+			files: files,
+			want:  "b\n",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -1090,7 +1172,25 @@ func TestRunOtherGNUOptions(t *testing.T) {
 		},
 		{
 			name:  "G selects basic expressions",
-			args:  []string{"-E", "-G", `\(a\)`},
+			args:  []string{"-G", `\(a\)`},
+			stdin: bytes.NewBufferString("a\n"),
+			want:  "a\n",
+		},
+		{
+			name:     "F and G conflict",
+			args:     []string{"-F", "-G", "foo"},
+			wantErr:  "grep: conflicting matchers specified\nTry 'grep --help' for more information.\n",
+			wantCode: 2,
+		},
+		{
+			name:     "G and E conflict",
+			args:     []string{"-G", "-E", "foo"},
+			wantErr:  "grep: conflicting matchers specified\nTry 'grep --help' for more information.\n",
+			wantCode: 2,
+		},
+		{
+			name:  "the same matcher repeated",
+			args:  []string{"-E", "-E", "a"},
 			stdin: bytes.NewBufferString("a\n"),
 			want:  "a\n",
 		},
