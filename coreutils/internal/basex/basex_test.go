@@ -113,3 +113,39 @@ func TestParseWrap(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodePartial(t *testing.T) {
+	tests := []struct {
+		name          string
+		codec         *Codec
+		input         string
+		ignoreGarbage bool
+		want          string
+		invalid       bool
+	}{
+		{"base64 incomplete group", &Base64, "aGVsbG8=YWJ", false, "helloab", true},
+		{"base64 short padded group", &Base64, "aGVsbG=", false, "hell", true},
+		{"base64 non-canonical trailing bits", &Base64, "aGVsbG9=", false, "hello", true},
+		{"base64 garbage after partial group", &Base64, "aGVsbG8=YWJ!", false, "helloab", true},
+		{"base64 ignore garbage joins group", &Base64, "aGVsbG8=Y!WJ", true, "helloab", true},
+		{"base32 incomplete group", &Base32, "MZXW6Y", false, "foo", true},
+		{"base32 short padded group", &Base32, "MZXW6Y=", false, "", true},
+		{"base32 garbage after partial group", &Base32, "NBSWY!3DP", false, "hel", true},
+		{"base32 valid unpadded group", &Base32, "MZXW6", false, "foo", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := test.codec.Decode(t.Context(), &out, bytes.NewReader([]byte(test.input)), test.ignoreGarbage)
+			if got := out.String(); got != test.want {
+				t.Errorf("Decode() output = %q, want %q", got, test.want)
+			}
+			if test.invalid && err != ErrInvalidInput {
+				t.Errorf("Decode() error = %v, want ErrInvalidInput", err)
+			}
+			if !test.invalid && err != nil {
+				t.Errorf("Decode() error = %v, want nil", err)
+			}
+		})
+	}
+}
