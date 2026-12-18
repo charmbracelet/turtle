@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -258,9 +259,9 @@ func parseFlags(args []string) (options, []string, error) {
 		case 'f':
 			opts.printFileNames = true
 		case 'n':
-			n, err := strconv.Atoi(value)
-			if err != nil || n < 1 {
-				return errors.New("invalid minimum string length")
+			n, err := parseMinLength(value)
+			if err != nil {
+				return err
 			}
 			opts.minLength = n
 		case 'o':
@@ -279,6 +280,30 @@ func parseFlags(args []string) (options, []string, error) {
 		return options{}, nil, err
 	}
 	return opts, operands, nil
+}
+
+// maxMinLength is the largest minimum string length GNU strings accepts.
+const maxMinLength = 1<<32 - 2
+
+// parseMinLength parses the minimum string length like GNU strings: leading
+// blanks, an optional '+', and a C-style base prefix are accepted.
+func parseMinLength(value string) (int, error) {
+	s := strings.TrimLeft(value, " \t\n\v\f\r")
+	s = strings.TrimPrefix(s, "+")
+	base := 10
+	switch {
+	case strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X"):
+		base, s = 16, s[2:]
+	case strings.HasPrefix(s, "0b") || strings.HasPrefix(s, "0B"):
+		base, s = 2, s[2:]
+	case strings.HasPrefix(s, "0"):
+		base, s = 8, s[1:]
+	}
+	n, err := strconv.ParseUint(s, base, 64)
+	if err != nil || n < 1 || n > maxMinLength || int64(int(n)) != int64(n) {
+		return 0, errors.New("invalid minimum string length")
+	}
+	return int(n), nil
 }
 
 func offsetBase(format byte) int {
