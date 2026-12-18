@@ -29,10 +29,16 @@ func refTransform(ord ordering, key []byte) []byte {
 			out = append(out, key[i-1])
 			continue
 		}
-		if ord.dictionary && r != ' ' && r != '\t' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			continue
-		}
-		if ord.ignoreNonPrint && !unicode.IsPrint(r) {
+		if ord.dictionary {
+			if r != ' ' && r != '\t' {
+				if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+					continue
+				}
+				if ord.ignoreNonPrint && !unicode.IsPrint(r) {
+					continue
+				}
+			}
+		} else if ord.ignoreNonPrint && !unicode.IsPrint(r) {
 			continue
 		}
 		if ord.foldCase {
