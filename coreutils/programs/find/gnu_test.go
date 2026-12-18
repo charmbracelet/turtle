@@ -898,17 +898,28 @@ func TestRunFiles0From(t *testing.T) {
 
 func TestRunOptDebug(t *testing.T) {
 	files := fsx.MemoryFS{"a": {}}
-	runTest(t, []string{"-O3", ".", "-print"}, files, nil, nil, ".\n./a\n", "", 0)
-	runTest(t, []string{"-O", "1", ".", "-print"}, files, nil, nil, "",
-		"find: The -O option must be immediately followed by a decimal integer\nTry 'find --help' for more information.\n", 1)
-	runTest(t, []string{"-D", "tree", ".", "-print"}, files, nil, nil, ".\n./a\n", "", 0)
-	runTest(t, []string{"-D", "Help,Tree", ".", "-print"}, files, nil, nil, ".\n./a\n", "", 0)
-	runTest(t, []string{"-D", "frob", ".", "-print"}, files, nil, nil, "",
-		"find: unknown debug option 'frob'\nTry 'find --help' for more information.\n", 1)
-	runTest(t, []string{"-Ox", ".", "-print"}, files, nil, nil, "",
-		"find: Please specify a decimal number immediately after -O\nTry 'find --help' for more information.\n", 1)
-	runTest(t, []string{"-O1x", ".", "-print"}, files, nil, nil, "",
-		"find: invalid optimisation level '1x'\nTry 'find --help' for more information.\n", 1)
+	tests := []struct {
+		args    []string
+		want    string
+		wantErr string
+		code    int
+	}{
+		{[]string{"-O3", ".", "-print"}, ".\n./a\n", "", 0},
+		{[]string{"-O", "3", ".", "-print"}, "", "find: The -O option must be immediately followed by a decimal integer\nTry 'find --help' for more information.\n", 1},
+		{[]string{"-Ox", ".", "-print"}, "", "find: Please specify a decimal number immediately after -O\nTry 'find --help' for more information.\n", 1},
+		{[]string{"-O1x", ".", "-print"}, "", "find: invalid optimisation level '1x'\nTry 'find --help' for more information.\n", 1},
+		{[]string{"-D", "tree", ".", "-print"}, ".\n./a\n", "", 0},
+		{[]string{"-D", "HELP", ".", "-print"}, ".\n./a\n", "find: Ignoring unrecognised debug flag 'HELP'\n", 0},
+		{[]string{"-D", "help", ".", "-print"}, debugHelp, "", 0},
+		{[]string{"-D", "", ".", "-print"}, "", "find: Empty argument to the -D option.\nTry 'find --help' for more information.\n", 1},
+		{[]string{".", "-warn", "-maxdepth", "0"}, ".\n", "", 0},
+		{[]string{".", "-nowarn", "-maxdepth", "0"}, ".\n", "", 0},
+	}
+	for _, test := range tests {
+		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
+			runTest(t, test.args, files, nil, nil, test.want, test.wantErr, test.code)
+		})
+	}
 }
 
 func TestRunUnsupportedPrimaries(t *testing.T) {

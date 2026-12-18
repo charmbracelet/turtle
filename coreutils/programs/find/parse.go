@@ -21,6 +21,11 @@ import (
 	"charm.land/turtle/coreutils/internal/walk"
 )
 
+var (
+	errHelp    = errors.New("help requested")
+	errVersion = errors.New("version requested")
+)
+
 // parseExpr parses the tokens of the expression of find.
 func parseExpr(rt *coreutils.Runtime, now time.Time, tokens []string, follow byte) (expr, error) {
 	p := &parser{rt: rt, now: now, tokens: tokens, follow: follow}
@@ -166,6 +171,12 @@ func (p *parser) parsePrimary() (expr, error) {
 		return trueExpr{}, nil
 	case "-false":
 		return falseExpr{}, nil
+	case "-help", "--help":
+		return nil, errHelp
+	case "-version", "--version":
+		return nil, errVersion
+	case "-warn", "-nowarn":
+		return trueExpr{}, nil
 	case "-name", "-iname":
 		pattern, err := p.arg(tok)
 		if err != nil {

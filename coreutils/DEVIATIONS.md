@@ -186,7 +186,9 @@
   only to the primaries after them, and the regular expressions of `-regex`
   are POSIX extended ones by default, with the types of `-regextype`
   reduced to basic and extended.
-* The `-O` and `-D` options are accepted and change nothing.
+* The `-O` levels and `-D` debug flags change nothing, though `-D help`
+  lists the flags and an unknown flag warns; `-warn` and `-nowarn` are
+  accepted and change nothing.
 * The `-ls` action follows the GNU layout, with the block counts of a file
   system which reports none taken from the file size, and the fractional
   seconds of the `-printf` time formats are always nine digits.
