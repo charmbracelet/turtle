@@ -160,10 +160,6 @@ func (e linkMatch) eval(s *state, f file) bool {
 	if f.Type()&fs.ModeSymlink == 0 {
 		return false
 	}
-	if s.opts.follow == 'L' {
-		// Every followed link but a broken one isn't seen as one.
-		return false
-	}
 	return e.re.MatchString(s.linkTarget(f))
 }
 

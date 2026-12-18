@@ -1,12 +1,16 @@
 package find
 
 import (
+	"bytes"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"charm.land/turtle/coreutils"
 	"charm.land/turtle/fsx"
 )
 
@@ -352,6 +356,45 @@ func TestRunXType(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			runTest(t, test.args, test.files, nil, nil, test.want, "", test.wantCode)
+		})
+	}
+}
+
+func TestRunSymlinkTree(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{"lf": "f", "broken": "missing", "d/lf2": "../f"}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Skipf("Symlink() error = %v", err)
+		}
+	}
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"xtype under -L", []string{"-L", "lf", "-xtype", "l"}, "lf\n"},
+		{"xtype under -H", []string{"-H", "lf", "-xtype", "l"}, "lf\n"},
+		{"broken lname under -L", []string{"-L", "broken", "-lname", "missing"}, "broken\n"},
+		{"target after following", []string{"-L", "lf", "-printf", "%l|%y\n"}, "|f\n"},
+		{"target without following", []string{"lf", "-printf", "%l|%y\n"}, "f|l\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			rt := &coreutils.Runtime{Stdout: &stdout, Stderr: &stderr, FS: fsx.SystemFS(dir)}
+			if err := New(rt).Run(t.Context(), test.args...); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if got := stdout.String(); got != test.want {
+				t.Errorf("Run() stdout = %q, want %q", got, test.want)
+			}
 		})
 	}
 }
