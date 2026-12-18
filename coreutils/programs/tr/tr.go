@@ -57,7 +57,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		stdopts.TryHelp(p.Runtime, "tr")
 		return &coreutils.ExitError{Code: 1}
 	}
-	t, err := newTranslator(opts, operands)
+	t, err := newTranslator(p.Runtime, opts, operands)
 	if err != nil {
 		stdopts.Errorf(p.Runtime, "tr", "%v", err)
 		stdopts.TryHelp(p.Runtime, "tr")
@@ -239,14 +239,21 @@ func checkOperands(opts options, operands []string) error {
 }
 
 // newTranslator builds the transformations told by the options and operands.
-func newTranslator(opts options, operands []string) (*translator, error) {
-	elems1, err := charset.Parse(operands[0])
+func newTranslator(rt *coreutils.Runtime, opts options, operands []string) (*translator, error) {
+	parse := func(s string) ([]charset.Elem, error) {
+		elems, warnings, err := charset.ParseWithWarnings(s)
+		for _, w := range warnings {
+			stdopts.Errorf(rt, "tr", "warning: %s", w)
+		}
+		return elems, err
+	}
+	elems1, err := parse(operands[0])
 	if err != nil {
 		return nil, err
 	}
 	var elems2 []charset.Elem
 	if len(operands) > 1 {
-		if elems2, err = charset.Parse(operands[1]); err != nil {
+		if elems2, err = parse(operands[1]); err != nil {
 			return nil, err
 		}
 	}
@@ -422,19 +429,20 @@ func expandPair(elems1, elems2 []charset.Elem, conversions map[int]bool, complem
 	if complement {
 		members1 = complementOf(plain)
 	}
-	var members2 []charset.Member
+	var elems []charset.Elem
 	for i, e := range elems2 {
-		var expanded []charset.Member
 		if lower, ok := conversions[i]; ok {
 			_, to := charset.CasePairs(lower)
-			expanded = members(to)
-		} else {
-			var err error
-			if expanded, err = e.Expand(len(members1) - len(members2)); err != nil {
-				return nil, nil, nil, err
+			for _, r := range to {
+				elems = append(elems, charset.Elem{Kind: charset.Char, Char: r})
 			}
+			continue
 		}
-		members2 = append(members2, expanded...)
+		elems = append(elems, e)
+	}
+	members2, err := charset.Expand(elems, len(members1))
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	if len(members2) == 0 && len(members1) > 0 {
 		return nil, nil, nil, errors.New("when translating, string2 must be non-empty")
