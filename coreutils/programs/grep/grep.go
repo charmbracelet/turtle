@@ -67,6 +67,11 @@ func (p *Prog) run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if opts.maxCount == 0 && opts.output != 'L' {
+		// Nothing is selected, so the inputs are left unread and the errors
+		// they would raise stay quiet.
+		return exitStatus(false, false)
+	}
 	m, err := newMatcher(patterns, opts)
 	if err != nil {
 		stdopts.Errorf(p.Runtime, "grep", "%v", err)

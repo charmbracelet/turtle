@@ -258,6 +258,22 @@ func TestRunOptionM(t *testing.T) {
 			wantCode: 1,
 		},
 		{
+			name:     "zero writes no count",
+			args:     []string{"-m", "0", "-c", "foo"},
+			stdin:    bytes.NewBufferString("foo\n"),
+			wantCode: 1,
+		},
+		{
+			name:     "zero skips missing files",
+			args:     []string{"-m", "0", "foo", "missing"},
+			wantCode: 1,
+		},
+		{
+			name:     "zero skips missing starting points",
+			args:     []string{"-m", "0", "-r", "foo", "missing"},
+			wantCode: 1,
+		},
+		{
 			name:  "minus one never stops",
 			args:  []string{"-m", "-1", "foo"},
 			stdin: bytes.NewBufferString("foo\nbar\nfoo\n"),
@@ -853,6 +869,21 @@ func TestRunFilesWithoutMatch(t *testing.T) {
 			files:    fsx.MemoryFS{"a": {Data: []byte("foo\n")}},
 			want:     "a\n",
 			wantCode: 1,
+		},
+		{
+			name:     "zero max count still lists files",
+			args:     []string{"-m", "0", "-L", "foo", "a"},
+			files:    fsx.MemoryFS{"a": {Data: []byte("foo\n")}},
+			want:     "a\n",
+			wantCode: 1,
+		},
+		{
+			name:     "zero max count still reports missing files",
+			args:     []string{"-m", "0", "-L", "foo", "a", "missing"},
+			files:    fsx.MemoryFS{"a": {Data: []byte("foo\n")}},
+			want:     "a\n",
+			wantErr:  "grep: missing: file does not exist\n",
+			wantCode: 2,
 		},
 	}
 	for _, test := range tests {
