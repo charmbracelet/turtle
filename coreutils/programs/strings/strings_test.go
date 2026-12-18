@@ -464,3 +464,33 @@ func TestRunContinuesAfterPermissionAndCloseErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestASCIIPrint(t *testing.T) {
+	for c := 0; c < 256; c++ {
+		if got, want := asciiPrint[byte(c)], c >= ' ' && c < 0x7f; got != want {
+			t.Errorf("asciiPrint[%d] = %v, want %v", c, got, want)
+		}
+	}
+}
+
+func TestScanASCIIRuns(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		opts options
+		want string
+	}{
+		{name: "one run crosses the minimum at once", data: "\x00abcdef", opts: options{minLength: 4, offset: 'x'}, want: "1 abcdef\n"},
+		{name: "a run ends before a control byte", data: "abcd\x01efgh", opts: options{minLength: 4}, want: "abcd\nefgh\n"},
+		{name: "an ASCII run joins a multibyte rune", data: "abc\u00e9", opts: options{minLength: 4}, want: "abc\u00e9\n"},
+		{name: "an ASCII run before a multibyte run is held", data: "ab\x00\u00e9\u00e9\u00e9", opts: options{minLength: 3}, want: "\u00e9\u00e9\u00e9\n"},
+		{name: "an ASCII run spans blocks", data: string(bytes.Repeat([]byte("a"), 70*1024)), opts: options{minLength: 4, offset: 'd', printFileNames: true}, want: "f: 0 " + string(bytes.Repeat([]byte("a"), 70*1024)) + "\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := scanAll(t, iotest.HalfReader(strings.NewReader(tt.data)), tt.opts); got != tt.want {
+				t.Errorf("output = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
