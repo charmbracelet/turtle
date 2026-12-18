@@ -78,7 +78,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 // select.
 func (p *Prog) write(in idInfo, opts options) error {
 	if _, err := io.WriteString(p.Stdout, in.output(opts)); err != nil {
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return stdopts.WriteExitError(1, err)
 	}
 	return nil
 }

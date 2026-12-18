@@ -94,13 +94,13 @@ func (p *Prog) standardOptions(args []string) (bool, error) {
 		switch arg {
 		case "--help":
 			if _, err := io.WriteString(p.Stdout, usage); err != nil {
-				return true, &coreutils.ExitError{Code: 1, Err: err}
+				return true, stdopts.WriteExitError(1, err)
 			}
 			return true, nil
 		case "--version":
 			out := stdopts.VersionText("dd")
 			if _, err := io.WriteString(p.Stdout, out); err != nil {
-				return true, &coreutils.ExitError{Code: 1, Err: err}
+				return true, stdopts.WriteExitError(1, err)
 			}
 			return true, nil
 		case "--":
@@ -561,8 +561,7 @@ func (e *engine) writeBlock(data []byte) error {
 		if err == nil {
 			err = errShortWrite
 		}
-		stdopts.Errorf(e.p.Runtime, "dd", "error writing '%s': %v", e.outputLabel(), err)
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return e.writeError(err)
 	}
 	if n == int(e.op.obs) {
 		e.fullOut++
@@ -609,8 +608,7 @@ func (e *engine) flush() error {
 		if err == nil {
 			err = errShortWrite
 		}
-		stdopts.Errorf(e.p.Runtime, "dd", "error writing '%s': %v", e.outputLabel(), err)
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return e.writeError(err)
 	}
 	if e.oc == len(e.obuf) {
 		e.fullOut++
@@ -672,8 +670,7 @@ func (e *engine) close() {
 
 // writeError reports a failure writing the output.
 func (e *engine) writeError(err error) error {
-	stdopts.Errorf(e.p.Runtime, "dd", "error writing '%s': %v", e.outputLabel(), err)
-	return &coreutils.ExitError{Code: 1, Err: err}
+	return stdopts.ReportWriteErrorf(e.p.Runtime, "dd", 1, err, "error writing '%s': %v", e.outputLabel(), err)
 }
 
 func (p *Prog) noStream(msg string) error {

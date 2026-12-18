@@ -13,6 +13,7 @@ import (
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/numparse"
 	"charm.land/turtle/coreutils/internal/printfmt"
+	"charm.land/turtle/coreutils/internal/stdopts"
 )
 
 // Prog is the printf core utility.
@@ -34,8 +35,10 @@ func (p *Prog) Run(_ context.Context, args ...string) error {
 	}
 	pr := &printer{p: p, args: args[1:]}
 	pr.print(parseFormat(args[0]))
-	if _, err := io.WriteString(p.Stdout, pr.out.String()); err != nil {
-		return &coreutils.ExitError{Code: 1, Err: err}
+	if pr.out.Len() > 0 {
+		if _, err := io.WriteString(p.Stdout, pr.out.String()); err != nil {
+			return stdopts.WriteExitError(1, err)
+		}
 	}
 	switch {
 	case pr.stopped:

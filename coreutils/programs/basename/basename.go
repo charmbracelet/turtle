@@ -53,7 +53,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		// like the other implementations do before parsing.
 		result := basename(filepath.ToSlash(name), suffix)
 		if _, err := io.WriteString(p.Stdout, result+sep); err != nil {
-			return &coreutils.ExitError{Code: 1, Err: err}
+			return stdopts.WriteExitError(1, err)
 		}
 	}
 	return nil

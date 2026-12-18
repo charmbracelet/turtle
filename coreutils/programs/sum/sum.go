@@ -63,8 +63,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 			continue
 		}
 		if _, err := io.WriteString(p.Stdout, line); err != nil {
-			stdopts.Errorf(p.Runtime, "sum", "write error: %v", err)
-			return &coreutils.ExitError{Code: 1, Err: err}
+			return stdopts.ReportWriteError(p.Runtime, "sum", 1, err)
 		}
 	}
 	if failed {

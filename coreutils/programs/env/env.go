@@ -325,7 +325,7 @@ func (p *Prog) printEnv(entries []string, null bool) error {
 	}
 	for _, entry := range entries {
 		if _, err := fmt.Fprint(p.Stdout, entry+term); err != nil {
-			return &coreutils.ExitError{Code: 125, Err: err}
+			return stdopts.WriteExitError(125, err)
 		}
 	}
 	return nil

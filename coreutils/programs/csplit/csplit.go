@@ -96,6 +96,9 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if _, ok := errors.AsType[*coreutils.ExitError](err); ok {
+			return err
+		}
 		return &coreutils.ExitError{Code: 1}
 	}
 	return nil
@@ -370,15 +373,37 @@ func (s *splitter) closeFile() error {
 		return nil
 	}
 	if !s.opts.silent && !s.failed {
-		fmt.Fprintf(s.p.Stdout, "%d\n", s.written)
+		if _, err := fmt.Fprintf(s.p.Stdout, "%d\n", s.written); err != nil {
+			s.written = 0
+			return &stdoutWriteError{err: err}
+		}
 	}
 	s.written = 0
 	return nil
 }
 
+// stdoutWriteError reports a failed byte-count write to standard output.
+type stdoutWriteError struct {
+	err error
+}
+
+func (e *stdoutWriteError) Error() string { return e.err.Error() }
+
+func (e *stdoutWriteError) Unwrap() error { return e.err }
+
 // fail reports err, closes the current file, removes the files created
 // unless -k was given, and returns err.
 func (s *splitter) fail(err error) error {
+	if stdoutErr, ok := errors.AsType[*stdoutWriteError](err); ok {
+		s.failed = true
+		s.closeFile()
+		if !s.opts.keep {
+			for _, name := range s.created {
+				s.p.FS.Remove(s.p.FsName(name))
+			}
+		}
+		return stdopts.ReportWriteError(s.p.Runtime, "csplit", 1, stdoutErr.err)
+	}
 	if writeErr, ok := errors.AsType[*writeError](err); ok {
 		stdopts.Errorf(s.p.Runtime, "csplit", "%s: %v", writeErr.name, patherr.Unwrap(writeErr.err))
 	} else {

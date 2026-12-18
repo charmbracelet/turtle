@@ -42,6 +42,9 @@ func (p *Prog) runRecursive(ctx context.Context, m *matcher, opts options, files
 				failed = true
 			}
 			selected = selected || matched
+			if p.out.Err() != nil {
+				return p.out.Err()
+			}
 			continue
 		}
 		if !multiple && opts.filename == 0 {
@@ -116,6 +119,9 @@ func (p *Prog) walkOperand(ctx context.Context, m *matcher, opts options, name s
 		}
 		if opts.output == 'q' && *selected {
 			return false, errQuit
+		}
+		if err := p.out.Err(); err != nil {
+			return false, err
 		}
 		return true, nil
 	})

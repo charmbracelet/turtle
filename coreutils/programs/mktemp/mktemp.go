@@ -62,7 +62,9 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		}
 		return &coreutils.ExitError{Code: 1, Err: err}
 	}
-	fmt.Fprintln(p.Stdout, name)
+	if _, err := fmt.Fprintln(p.Stdout, name); err != nil {
+		return stdopts.ReportWriteError(p.Runtime, "mktemp", 1, err)
+	}
 	return nil
 }
 

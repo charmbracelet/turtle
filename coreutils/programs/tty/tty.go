@@ -99,7 +99,7 @@ func chooseTTYName(paths []string) string {
 func (p *Prog) report(line string, silent bool, status int) error {
 	if !silent {
 		if _, err := io.WriteString(p.Stdout, line+"\n"); err != nil {
-			return &coreutils.ExitError{Code: 3, Err: err}
+			return stdopts.WriteExitError(3, err)
 		}
 	}
 	if status != 0 {

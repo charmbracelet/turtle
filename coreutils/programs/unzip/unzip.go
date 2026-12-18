@@ -29,6 +29,7 @@ import (
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/ctxio"
 	"charm.land/turtle/coreutils/internal/getopt"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/coreutils/internal/zipcore"
@@ -128,11 +129,15 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	}
 	if len(operands) == 0 {
 		if opts.verbose && opts.mode == modeExtract && !opts.pipe && !opts.names {
-			fmt.Fprint(p.Stdout, stdopts.VersionText("unzip"))
+			if _, err := fmt.Fprint(p.Stdout, stdopts.VersionText("unzip")); err != nil {
+				return stdopts.WriteExitError(1, err)
+			}
 			return nil
 		}
 		// Like Info-ZIP, a bare invocation prints the usage screen.
-		fmt.Fprint(p.Stdout, usage)
+		if _, err := fmt.Fprint(p.Stdout, usage); err != nil {
+			return stdopts.WriteExitError(1, err)
+		}
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -149,7 +154,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	}
 	defer archive.Close()
 
-	r := &runner{rt: p.Runtime, opts: opts, name: name, zr: archive}
+	r := &runner{rt: p.Runtime, out: output.Stdout(p.Runtime, "unzip"), opts: opts, name: name, zr: archive}
 	members := operands[1:]
 	defer r.closeStdin()
 
@@ -170,8 +175,8 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	default:
 		runErr = r.extract(ctx, members)
 	}
-	if runErr != nil {
-		return runErr
+	if err := r.out.Finish(1, runErr); err != nil {
+		return err
 	}
 	return r.status()
 }
@@ -268,6 +273,7 @@ func (o options) idle() bool {
 // run holds the state of a single utility execution.
 type runner struct {
 	rt   *coreutils.Runtime
+	out  *output.Writer
 	opts options
 	name string
 
@@ -396,7 +402,7 @@ func (r *runner) header() {
 	if r.opts.quiet > 0 || r.opts.pipe && !r.opts.names {
 		return
 	}
-	fmt.Fprintf(r.rt.Stdout, "Archive:  %s\n", r.name)
+	fmt.Fprintf(r.out, "Archive:  %s\n", r.name)
 }
 
 // chatter prints the line of a processed member, unless the run is quiet.
@@ -404,14 +410,14 @@ func (r *runner) chatter(format string, args ...any) {
 	if r.opts.quiet > 0 {
 		return
 	}
-	fmt.Fprintf(r.rt.Stdout, format, args...)
+	fmt.Fprintf(r.out, format, args...)
 }
 
 // comment prints the archive comment, the -z mode.
 func (r *runner) comment() error {
 	r.header()
 	if comment := r.zr.Comment; comment != "" {
-		fmt.Fprintf(r.rt.Stdout, "%s\n", comment)
+		fmt.Fprintf(r.out, "%s\n", comment)
 	}
 	return nil
 }
@@ -422,7 +428,7 @@ func (r *runner) list(operands []string) error {
 	files := r.selectMembers(operands)
 	r.header()
 	if comment := r.zr.Comment; comment != "" && r.opts.quiet == 0 {
-		fmt.Fprintf(r.rt.Stdout, "%s\n", comment)
+		fmt.Fprintf(r.out, "%s\n", comment)
 	}
 	if r.opts.verbose {
 		return r.listVerbose(files)
@@ -433,17 +439,20 @@ func (r *runner) list(operands []string) error {
 // listShort prints the short listing of unzip -l.
 func (r *runner) listShort(files []*zip.File) error {
 	if r.opts.quiet == 0 {
-		fmt.Fprint(r.rt.Stdout, "  Length      Date    Time    Name\n")
-		fmt.Fprint(r.rt.Stdout, "---------  ---------- -----   ----\n")
+		fmt.Fprint(r.out, "  Length      Date    Time    Name\n")
+		fmt.Fprint(r.out, "---------  ---------- -----   ----\n")
 	}
 	var total uint64
 	for _, file := range files {
 		total += file.UncompressedSize64
 		r.listRow(file)
+		if err := r.out.Err(); err != nil {
+			return err
+		}
 	}
 	if r.opts.quiet == 0 {
-		fmt.Fprintf(r.rt.Stdout, "---------                     -------\n")
-		fmt.Fprintf(r.rt.Stdout, "%9d%22d file%s\n", total, len(files), plural(len(files)))
+		fmt.Fprintf(r.out, "---------                     -------\n")
+		fmt.Fprintf(r.out, "%9d%22d file%s\n", total, len(files), plural(len(files)))
 	}
 	return nil
 }
@@ -451,7 +460,7 @@ func (r *runner) listShort(files []*zip.File) error {
 // listRow prints one member of the short listing.
 func (r *runner) listRow(file *zip.File) {
 	mod := file.Modified
-	fmt.Fprintf(r.rt.Stdout, "%9d  %s %s   %s\n",
+	fmt.Fprintf(r.out, "%9d  %s %s   %s\n",
 		file.UncompressedSize64,
 		mod.Format("01-02-2006"),
 		mod.Format("15:04"),
@@ -461,19 +470,22 @@ func (r *runner) listRow(file *zip.File) {
 // listVerbose prints the verbose listing of unzip -v.
 func (r *runner) listVerbose(files []*zip.File) error {
 	if r.opts.quiet == 0 {
-		fmt.Fprint(r.rt.Stdout, " Length   Method    Size  Cmpr    Date    Time   CRC-32   Name\n")
-		fmt.Fprint(r.rt.Stdout, "--------  ------  ------- ---- ---------- ----- --------  ----\n")
+		fmt.Fprint(r.out, " Length   Method    Size  Cmpr    Date    Time   CRC-32   Name\n")
+		fmt.Fprint(r.out, "--------  ------  ------- ---- ---------- ----- --------  ----\n")
 	}
 	var total, totalComp uint64
 	for _, file := range files {
 		total += file.UncompressedSize64
 		totalComp += file.CompressedSize64
 		r.listVerboseRow(file)
+		if err := r.out.Err(); err != nil {
+			return err
+		}
 	}
 	if r.opts.quiet == 0 {
-		fmt.Fprint(r.rt.Stdout, "--------          -------  ---                            -------\n")
+		fmt.Fprint(r.out, "--------          -------  ---                            -------\n")
 		pad := strings.Repeat(" ", 28)
-		fmt.Fprintf(r.rt.Stdout, "%8d%17d %3d%%%s%d file%s\n",
+		fmt.Fprintf(r.out, "%8d%17d %3d%%%s%d file%s\n",
 			total, totalComp, percent(total, totalComp), pad, len(files), plural(len(files)))
 	}
 	return nil
@@ -482,7 +494,7 @@ func (r *runner) listVerbose(files []*zip.File) error {
 // listVerboseRow prints one member of the verbose listing.
 func (r *runner) listVerboseRow(file *zip.File) {
 	mod := file.Modified
-	fmt.Fprintf(r.rt.Stdout, "%8d  %-6s%9d %3d%% %s %s %08x  %s\n",
+	fmt.Fprintf(r.out, "%8d  %-6s%9d %3d%% %s %s %08x  %s\n",
 		file.UncompressedSize64,
 		zipcore.MethodName(file.Method),
 		file.CompressedSize64,
@@ -521,12 +533,15 @@ func (r *runner) test(ctx context.Context, operands []string) error {
 		if err := r.testMember(ctx, file); err != nil {
 			return err
 		}
+		if err := r.out.Err(); err != nil {
+			return err
+		}
 	}
 	if r.opts.quiet == 0 {
 		if r.failed || r.format || r.unsupported {
-			fmt.Fprintf(r.rt.Stdout, "At least one error was detected in %s.\n", r.name)
+			fmt.Fprintf(r.out, "At least one error was detected in %s.\n", r.name)
 		} else {
-			fmt.Fprintf(r.rt.Stdout, "No errors detected in compressed data of %s.\n", r.name)
+			fmt.Fprintf(r.out, "No errors detected in compressed data of %s.\n", r.name)
 		}
 	}
 	return nil
@@ -535,13 +550,13 @@ func (r *runner) test(ctx context.Context, operands []string) error {
 // testMember decompresses one member, checking its CRC.
 func (r *runner) testMember(ctx context.Context, file *zip.File) error {
 	if err := r.usable(file); err != nil {
-		fmt.Fprintf(r.rt.Stdout, "    testing: %-25s %s\n", file.Name, err)
+		fmt.Fprintf(r.out, "    testing: %-25s %s\n", file.Name, err)
 		return nil
 	}
 	rc, err := file.Open()
 	if err != nil {
 		r.fail(file.Name, err)
-		fmt.Fprintf(r.rt.Stdout, "    testing: %-25s error\n", file.Name)
+		fmt.Fprintf(r.out, "    testing: %-25s error\n", file.Name)
 		return nil
 	}
 	defer rc.Close()
@@ -551,15 +566,15 @@ func (r *runner) testMember(ctx context.Context, file *zip.File) error {
 	}
 	if err != nil && !errors.Is(err, zip.ErrChecksum) {
 		r.fail(file.Name, err)
-		fmt.Fprintf(r.rt.Stdout, "    testing: %-25s %v\n", file.Name, err)
+		fmt.Fprintf(r.out, "    testing: %-25s %v\n", file.Name, err)
 		return nil
 	}
 	if err != nil || sum != file.CRC32 {
 		r.format = true
-		fmt.Fprintf(r.rt.Stdout, "    testing: %-25s bad CRC %08x  (should be %08x)\n", file.Name, sum, file.CRC32)
+		fmt.Fprintf(r.out, "    testing: %-25s bad CRC %08x  (should be %08x)\n", file.Name, sum, file.CRC32)
 		return nil
 	}
-	fmt.Fprintf(r.rt.Stdout, "    testing: %-25s OK\n", file.Name)
+	fmt.Fprintf(r.out, "    testing: %-25s OK\n", file.Name)
 	return nil
 }
 
@@ -605,7 +620,10 @@ func (r *runner) toStdout(ctx context.Context, file *zip.File) error {
 		return nil
 	}
 	if r.opts.names && r.opts.quiet == 0 {
-		fmt.Fprintf(r.rt.Stdout, " extracting: %-25s\n", file.Name)
+		fmt.Fprintf(r.out, " extracting: %-25s\n", file.Name)
+		if err := r.out.Err(); err != nil {
+			return err
+		}
 	}
 	rc, err := file.Open()
 	if err != nil {
@@ -614,9 +632,12 @@ func (r *runner) toStdout(ctx context.Context, file *zip.File) error {
 	}
 	defer rc.Close()
 	sum := crc32.NewIEEE()
-	if _, err := io.Copy(io.MultiWriter(r.rt.Stdout, sum), ctxio.NewReader(ctx, rc)); err != nil {
+	if _, err := io.Copy(io.MultiWriter(r.out, sum), ctxio.NewReader(ctx, rc)); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if _, ok := errors.AsType[*output.WriteError](err); ok {
+			return err
 		}
 		if errors.Is(err, zip.ErrChecksum) {
 			r.format = true
@@ -956,6 +977,9 @@ func (r *runner) decide(ctx context.Context, target string, file *zip.File, exis
 // answers apply to the members below too, an invalid answer is asked again,
 // and an exhausted standard input answers 'N'.
 func (r *runner) replace(ctx context.Context, target string) (bool, string, error) {
+	if r.out != nil {
+		_ = r.out.Flush()
+	}
 	for {
 		fmt.Fprintf(r.rt.Stderr, "replace %s? [y]es, [n]o, [A]ll, [N]one, [r]ename: ", target)
 		line, err := r.readLine(ctx)

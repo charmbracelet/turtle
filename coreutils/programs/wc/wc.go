@@ -179,7 +179,7 @@ func (p *Prog) write(c counts, name string, opts options) error {
 	}
 	b.WriteByte('\n')
 	if _, err := io.WriteString(p.Stdout, b.String()); err != nil {
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return stdopts.WriteExitError(1, err)
 	}
 	return nil
 }

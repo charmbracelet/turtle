@@ -236,7 +236,7 @@ func (p *Prog) exists(name string) bool {
 // the -v shortcut of diff stands for.
 func (p *Prog) printVersion() error {
 	if _, err := fmt.Fprint(p.Stdout, stdopts.VersionText("diff")); err != nil {
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return stdopts.WriteExitError(1, err)
 	}
 	return nil
 }

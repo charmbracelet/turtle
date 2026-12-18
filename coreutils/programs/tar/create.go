@@ -44,6 +44,10 @@ func (a *archiver) create(ctx context.Context, operands []string) error {
 			return err
 		}
 		a.archiveEntry(ctx, tw, operand, a.rt.FsPath(operand), nil)
+		if a.brokenPipe != nil {
+			out.Close()
+			return stdopts.WriteExitError(1, a.brokenPipe)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		out.Close()
@@ -57,6 +61,9 @@ func (a *archiver) create(ctx context.Context, operands []string) error {
 		err = closeErr
 	}
 	if err != nil {
+		if a.recordBrokenPipe(err) {
+			return stdopts.WriteExitError(1, a.brokenPipe)
+		}
 		a.fail(a.archiveName(), err)
 	}
 	return a.exit(1)
@@ -181,7 +188,7 @@ func (a *archiver) failCreate(name string, err error) {
 // directories. With existing set (update), entries which aren't newer than
 // the stored copy are left out.
 func (a *archiver) archiveEntry(ctx context.Context, tw *tar.Writer, name, resolved string, existing map[string]time.Time) {
-	if err := ctx.Err(); err != nil {
+	if a.brokenPipe != nil || ctx.Err() != nil {
 		return
 	}
 	if a.rt.FS == nil {
@@ -199,12 +206,18 @@ func (a *archiver) archiveEntry(ctx context.Context, tw *tar.Writer, name, resol
 	name = a.relativeName(cleanName(name))
 	if fi.IsDir() {
 		a.writeEntry(ctx, tw, name, resolved, fi, existing)
+		if a.brokenPipe != nil {
+			return
+		}
 		children, err := fs.ReadDir(a.rt.FS, resolved)
 		if err != nil {
 			a.failCreate(name, err)
 			return
 		}
 		for _, child := range children {
+			if a.brokenPipe != nil {
+				return
+			}
 			a.archiveEntry(ctx, tw, name+"/"+child.Name(), resolved+"/"+child.Name(), existing)
 		}
 		return
@@ -232,7 +245,9 @@ func (a *archiver) writeEntry(ctx context.Context, tw *tar.Writer, name, resolve
 		stdopts.Errorf(a.rt, "tar", "%s", hdr.Name)
 	}
 	if err := tw.WriteHeader(hdr); err != nil {
-		a.fail(name, err)
+		if !a.recordBrokenPipe(err) {
+			a.fail(name, err)
+		}
 		return
 	}
 	if hdr.Typeflag != tar.TypeReg {
@@ -246,7 +261,9 @@ func (a *archiver) writeEntry(ctx context.Context, tw *tar.Writer, name, resolve
 	_, copyErr := ctxio.Copy(ctx, tw, in)
 	closeErr := in.Close()
 	if copyErr != nil {
-		a.failCreate(name, copyErr)
+		if !a.recordBrokenPipe(copyErr) {
+			a.failCreate(name, copyErr)
+		}
 	} else if closeErr != nil {
 		a.failCreate(name, closeErr)
 	}

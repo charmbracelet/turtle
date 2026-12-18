@@ -50,7 +50,7 @@ func (p *Prog) repeat(ctx context.Context, line string) error {
 			return err
 		}
 		if _, err := io.WriteString(p.Stdout, line); err != nil {
-			return &coreutils.ExitError{Code: 1, Err: err}
+			return stdopts.WriteExitError(1, err)
 		}
 	}
 }

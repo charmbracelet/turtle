@@ -89,8 +89,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 			continue
 		}
 		if _, err := io.WriteString(p.Stdout, line); err != nil {
-			stdopts.Errorf(p.Runtime, "cksum", "write error: %v", err)
-			return &coreutils.ExitError{Code: 1, Err: err}
+			return stdopts.ReportWriteError(p.Runtime, "cksum", 1, err)
 		}
 	}
 	if failed {

@@ -54,7 +54,9 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		return stdopts.UsageError(p.Runtime, "cmp", err)
 	}
 	if opts.version {
-		fmt.Fprint(p.Stdout, stdopts.VersionText("cmp"))
+		if _, err := fmt.Fprint(p.Stdout, stdopts.VersionText("cmp")); err != nil {
+			return stdopts.WriteExitError(1, err)
+		}
 		return nil
 	}
 	names, err := parseOperands(operands, &opts)

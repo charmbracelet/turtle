@@ -351,6 +351,5 @@ func (pr *printer) flush() error {
 
 // writeError reports a failure to write the standard output.
 func (pr *printer) writeError(err error) error {
-	stdopts.Errorf(pr.runtime, "numfmt", "write error: %v", err)
-	return &coreutils.ExitError{Code: 1, Err: err}
+	return stdopts.ReportWriteError(pr.runtime, "numfmt", 1, err)
 }

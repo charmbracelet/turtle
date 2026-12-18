@@ -72,8 +72,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 			var writeErr *writeError
 			switch {
 			case errors.As(err, &writeErr):
-				stdopts.Errorf(p.Runtime, "cat", "write error: %v", writeErr.err)
-				return &coreutils.ExitError{Code: 1, Err: writeErr.err}
+				return stdopts.ReportWriteError(p.Runtime, "cat", 1, writeErr.err)
 			case ctx.Err() != nil:
 				return ctx.Err()
 			default:
@@ -83,8 +82,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		}
 	}
 	if err := pr.flush(); err != nil {
-		stdopts.Errorf(p.Runtime, "cat", "write error: %v", patherr.Unwrap(err))
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return stdopts.ReportWriteErrorf(p.Runtime, "cat", 1, err, "write error: %v", patherr.Unwrap(err))
 	}
 	if !ok {
 		return &coreutils.ExitError{Code: 1}
@@ -299,7 +297,7 @@ func (p *printer) writeLine(content []byte, nl bool) error {
 		p.w.WriteByte('$')
 	}
 	if nl {
-		p.w.WriteByte('\n')
+		return p.w.WriteByte('\n')
 	}
 	return nil
 }

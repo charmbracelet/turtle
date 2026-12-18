@@ -14,6 +14,7 @@ import (
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/numparse"
+	"charm.land/turtle/coreutils/internal/stdopts"
 )
 
 // Prog is the echo core utility.
@@ -48,8 +49,10 @@ func (p *Prog) Run(_ context.Context, args ...string) error {
 	if newline {
 		out.WriteByte('\n')
 	}
-	if _, err := io.WriteString(p.Stdout, out.String()); err != nil {
-		return &coreutils.ExitError{Code: 1, Err: err}
+	if out.Len() > 0 {
+		if _, err := io.WriteString(p.Stdout, out.String()); err != nil {
+			return stdopts.WriteExitError(1, err)
+		}
 	}
 	return nil
 }

@@ -65,9 +65,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	if _, err := io.WriteString(p.Stdout, v.text()+"\n"); err != nil {
 		// GNU reports a failed write through close_stdout, exiting with
 		// its EXPR_FAILURE status.
-		err = fmt.Errorf("write error: %w", err)
-		stdopts.Errorf(p.Runtime, "expr", "%v", err)
-		return &coreutils.ExitError{Code: 3, Err: err}
+		return stdopts.ReportWriteError(p.Runtime, "expr", 3, err)
 	}
 	if isNull(v) {
 		return &coreutils.ExitError{Code: 1}

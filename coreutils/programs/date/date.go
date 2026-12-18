@@ -276,8 +276,7 @@ func isLetter(c byte) bool {
 // to the standard output.
 func (p *Prog) write(s string) error {
 	if _, err := io.WriteString(p.Stdout, s+"\n"); err != nil {
-		stdopts.Errorf(p.Runtime, "date", "write error: %v", err)
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return stdopts.ReportWriteError(p.Runtime, "date", 1, err)
 	}
 	return nil
 }

@@ -2626,18 +2626,71 @@ func TestContextStops(t *testing.T) {
 
 func TestWriteError(t *testing.T) {
 	boom := errors.New("boom")
-	rt := &coreutils.Runtime{
-		Stdin:  program("1\n"),
-		Stdout: testutil.ErrorWriter{Err: boom},
-		Stderr: new(bytes.Buffer),
+	tests := []struct {
+		name     string
+		stdin    io.Reader
+		stdout   io.Writer
+		wantErr  error
+		wantCode int
+		wantDiag bool
+	}{
+		{
+			name:     "regular write error reports diagnostic and exits 1",
+			stdin:    program("1\n"),
+			stdout:   testutil.ErrorWriter{Err: boom},
+			wantErr:  boom,
+			wantCode: 1,
+			wantDiag: true,
+		},
+		{
+			name:     "broken pipe stdout is silent and exits 141",
+			stdin:    program("1\n"),
+			stdout:   testutil.ErrorWriter{Err: io.ErrClosedPipe},
+			wantErr:  io.ErrClosedPipe,
+			wantCode: 141,
+			wantDiag: false,
+		},
+		{
+			name:     "broken pipe stdout via WriteString is silent and exits 141",
+			stdin:    program("\"hi\"\n"),
+			stdout:   testutil.ErrorWriter{Err: io.ErrClosedPipe},
+			wantErr:  io.ErrClosedPipe,
+			wantCode: 141,
+			wantDiag: false,
+		},
+		{
+			name:     "closed pipe stdin read error reports diagnostic and exits 1",
+			stdin:    testutil.ErrorReader{Err: io.ErrClosedPipe},
+			stdout:   new(bytes.Buffer),
+			wantErr:  io.ErrClosedPipe,
+			wantCode: 1,
+			wantDiag: true,
+		},
 	}
-	err := New(rt).Run(t.Context())
-	if !errors.Is(err, boom) {
-		t.Errorf("Run() error = %v, want it to wrap %v", err, boom)
-	}
-	var exitErr *coreutils.ExitError
-	if !errors.As(err, &exitErr) || exitErr.Code != 1 {
-		t.Errorf("Run() error = %v, want an exit status of 1", err)
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stderr := new(bytes.Buffer)
+			rt := &coreutils.Runtime{
+				Stdin:  tc.stdin,
+				Stdout: tc.stdout,
+				Stderr: stderr,
+			}
+			err := New(rt).Run(t.Context())
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("Run() error = %v, want it to wrap %v", err, tc.wantErr)
+			}
+			var exitErr *coreutils.ExitError
+			if !errors.As(err, &exitErr) || exitErr.Code != tc.wantCode {
+				t.Errorf("Run() error = %v, want an exit status of %d", err, tc.wantCode)
+			}
+			if tc.wantDiag && stderr.Len() == 0 {
+				t.Errorf("stderr is empty, want diagnostic")
+			}
+			if !tc.wantDiag && stderr.Len() != 0 {
+				t.Errorf("stderr = %q, want empty", stderr.String())
+			}
+		})
 	}
 }
 

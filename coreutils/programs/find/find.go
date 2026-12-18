@@ -108,7 +108,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) (runErr error) {
 			s.pruned = false
 			f.root = root
 			expr.eval(s, f)
-			if s.quit {
+			if s.quit || s.brokenPipe {
 				quit = true
 				return false, errQuit
 			}
@@ -143,7 +143,9 @@ func (p *Prog) Run(ctx context.Context, args ...string) (runErr error) {
 			return err
 		}
 	}
-	s.flush()
+	if !s.brokenPipe {
+		s.flush()
+	}
 	s.flushOutFiles()
 	s.closeOutFiles()
 	if err := ctx.Err(); err != nil {
@@ -266,7 +268,10 @@ func (s *state) flushOutFiles() {
 // writeError reports a failed write to an output file. The ones of the
 // standard output are left for Run to report once, at the end.
 func (s *state) writeError(err error) {
-	if errors.As(err, new(*output.WriteError)) {
+	if _, ok := errors.AsType[*output.WriteError](err); ok {
+		if stdopts.IsBrokenPipe(err) {
+			s.brokenPipe = true
+		}
 		return
 	}
 	s.stdout.Errorf("write error: %v", err)
@@ -283,6 +288,7 @@ type state struct {
 	failed     bool // an error was seen
 	execFailed bool // a -exec {} + invocation exited nonzero
 	quit       bool // -quit was evaluated
+	brokenPipe bool // standard output broke; skip remaining work and -exec {} + batches
 	execs      []*execExpr
 	stdin      *bufio.Reader
 	outFiles   map[string]io.Writer

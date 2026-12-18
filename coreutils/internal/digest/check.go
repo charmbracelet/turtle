@@ -163,17 +163,17 @@ func (c *checker) verifyLine(ctx context.Context, label string, number int, line
 		stdopts.Errorf(c.rt, c.a.Name, "%s: %v", e.name, patherr.Unwrap(err))
 		c.readFailures++
 		if !c.opts.status {
-			c.statusf("%s: FAILED open or read", e.name)
+			return c.statusf("%s: FAILED open or read", e.name)
 		}
 	case strings.EqualFold(e.sum, hex.EncodeToString(sum)):
 		c.matched = true
 		if !c.opts.status && !c.opts.quiet {
-			c.statusf("%s: OK", e.name)
+			return c.statusf("%s: OK", e.name)
 		}
 	default:
 		c.mismatches++
 		if !c.opts.status {
-			c.statusf("%s: FAILED", e.name)
+			return c.statusf("%s: FAILED", e.name)
 		}
 	}
 	return nil
@@ -219,8 +219,11 @@ func (c *checker) report(label string) bool {
 }
 
 // statusf writes the status of a verified file to the standard output.
-func (c *checker) statusf(format string, args ...any) {
-	fmt.Fprintf(c.rt.Stdout, format+"\n", args...)
+func (c *checker) statusf(format string, args ...any) error {
+	if _, err := fmt.Fprintf(c.rt.Stdout, format+"\n", args...); err != nil {
+		return stdopts.ReportWriteError(c.rt, c.a.Name, 1, err)
+	}
+	return nil
 }
 
 // warnf writes the diagnostic about a number of lines or files, in the singular

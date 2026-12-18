@@ -152,17 +152,23 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	}
 	if len(args) == 0 {
 		// Like Info-ZIP, a bare invocation prints the usage screen.
-		fmt.Fprint(p.Stdout, usage)
+		if _, err := fmt.Fprint(p.Stdout, usage); err != nil {
+			return stdopts.WriteExitError(1, err)
+		}
 		return nil
 	}
 	if opts.verbose && len(operands) == 0 && opts.mode == modeAdd {
-		fmt.Fprint(p.Stdout, stdopts.VersionText("zip"))
+		if _, err := fmt.Fprint(p.Stdout, stdopts.VersionText("zip")); err != nil {
+			return stdopts.WriteExitError(1, err)
+		}
 		return nil
 	}
 	if len(operands) == 0 {
 		// Like Info-ZIP, an invocation without an archive operand prints
 		// the usage screen.
-		fmt.Fprint(p.Stdout, usage)
+		if _, err := fmt.Fprint(p.Stdout, usage); err != nil {
+			return stdopts.WriteExitError(1, err)
+		}
 		return nil
 	}
 	if err := ctx.Err(); err != nil {

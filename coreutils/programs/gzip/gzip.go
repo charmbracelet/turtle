@@ -82,10 +82,14 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	}
 	switch {
 	case set.help:
-		fmt.Fprint(p.Stdout, Usage(p.base.Prog))
+		if _, err := fmt.Fprint(p.Stdout, Usage(p.base.Prog)); err != nil {
+			return stdopts.WriteExitError(1, err)
+		}
 		return nil
 	case set.version:
-		fmt.Fprint(p.Stdout, stdopts.VersionText(p.base.Prog))
+		if _, err := fmt.Fprint(p.Stdout, stdopts.VersionText(p.base.Prog)); err != nil {
+			return stdopts.WriteExitError(1, err)
+		}
 		return nil
 	}
 	return zcore.Run(ctx, p.Runtime, set.Options, set.operands)
