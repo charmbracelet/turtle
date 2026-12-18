@@ -3,6 +3,7 @@ package basex
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"testing"
 
 	"charm.land/turtle/coreutils"
@@ -64,6 +65,50 @@ func TestEncodeWrap(t *testing.T) {
 			const block = 32 * 1024
 			if limit := (want.Len() + block - 1) / block; out.writes > limit {
 				t.Errorf("Encode() took %d writes, want at most %d", out.writes, limit)
+			}
+		})
+	}
+}
+
+func TestParseWrap(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  int
+	}{
+		{"plain", "5", 5},
+		{"zero", "0", 0},
+		{"leading space", " 5", 5},
+		{"leading tab", "\t5", 5},
+		{"leading newline", "\n5", 5},
+		{"leading vertical tab", "\v5", 5},
+		{"leading form feed", "\f5", 5},
+		{"leading carriage return", "\r5", 5},
+		{"several leading blanks", " \t\n 5", 5},
+		{"leading plus", " +5", 5},
+		{"leading negative zero", " -0", 0},
+		{"bigger than an int", " 99999999999999999999999", 0},
+		{"invalid trailing space", "5 ", -1},
+		{"invalid surrounding spaces", " 5 ", -1},
+		{"invalid blanks only", " \t ", -1},
+		{"invalid empty", "", -1},
+		{"invalid negative", "-1", -1},
+		{"invalid negative overflowing an int", " -99999999999999999999999", -1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := parseWrap(test.value)
+			if test.want < 0 {
+				if err == nil || err.Error() != fmt.Sprintf("invalid wrap size: '%s'", test.value) {
+					t.Fatalf("parseWrap(%q) error = %v, want invalid wrap size", test.value, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseWrap(%q) error = %v, want nil", test.value, err)
+			}
+			if got != test.want {
+				t.Errorf("parseWrap(%q) = %d, want %d", test.value, got, test.want)
 			}
 		})
 	}

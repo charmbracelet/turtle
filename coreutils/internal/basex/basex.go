@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/getopt"
@@ -324,10 +325,12 @@ func parseFlags(args []string) (options, []string, error) {
 }
 
 // parseWrap parses the number option-argument of -w: a non-negative amount of
-// columns, where zero disables line wrapping. A value too big for an int
-// disables it as well, like GNU does.
+// columns, where zero disables line wrapping. Leading ASCII whitespace is
+// ignored, and a value too big for an int disables wrapping as well, like GNU
+// does.
 func parseWrap(value string) (int, error) {
-	wrap, err := strconv.ParseInt(value, 10, 0)
+	digits := strings.TrimLeft(value, " \t\n\v\f\r")
+	wrap, err := strconv.ParseInt(digits, 10, 0)
 	if err != nil {
 		if errors.Is(err, strconv.ErrRange) && wrap > 0 {
 			return 0, nil
