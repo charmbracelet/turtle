@@ -460,6 +460,17 @@ func TestRunLinksUserGroup(t *testing.T) {
 			wantErr:  "find: 'nosuchgroup' is not the name of an existing group\nTry 'find --help' for more information.\n",
 			wantCode: 1,
 		},
+		{
+			name:     "signed count",
+			args:     []string{".", "-links", "+-1"},
+			wantErr:  "find: invalid argument '+-1' to -links\nTry 'find --help' for more information.\n",
+			wantCode: 1,
+		},
+		{
+			name:  "double plus count",
+			args:  []string{".", "-links", "++1"},
+			files: fsx.MemoryFS{"a": {}},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -806,6 +817,29 @@ func TestHelpVersion(t *testing.T) {
 			t.Errorf("Run() stdout = %q, want %q", got, want)
 		}
 	})
+
+	version := "find (charm.land/turtle/coreutils) " + coreutils.Version + "\nhttps://charm.land/turtle\n"
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-help"}, usage},
+		{[]string{".", "--help"}, usage},
+		{[]string{"-version"}, version},
+		{[]string{".", "--version"}, version},
+	}
+	for _, test := range tests {
+		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
+			stdout := new(bytes.Buffer)
+			rt := &coreutils.Runtime{Stdout: stdout, Stderr: io.Discard}
+			if err := New(rt).Run(t.Context(), test.args...); err != nil {
+				t.Fatalf("Run() error = %v, want nil (exit status 0)", err)
+			}
+			if got := stdout.String(); got != test.want {
+				t.Errorf("Run() stdout = %q, want %q", got, test.want)
+			}
+		})
+	}
 }
 
 func TestCompilePattern(t *testing.T) {

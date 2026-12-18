@@ -43,11 +43,14 @@ func (p *Prog) Run(ctx context.Context, args ...string) (runErr error) {
 	if done, err := stdopts.Check(p.Runtime, "find", usage, optSet, args); done {
 		return err
 	}
-	opts, paths, tokens, err := parseFlags(args)
+	opts, paths, tokens, err := parseFlags(p.Runtime, args)
 	if err != nil {
 		stdopts.Errorf(p.Runtime, "find", "%v", err)
 		stdopts.TryHelp(p.Runtime, "find")
 		return &coreutils.ExitError{Code: 1}
+	}
+	if opts.debugHelp {
+		return p.writeText(debugHelp)
 	}
 	if opts.files0From != "" {
 		paths, err = p.readPaths0(ctx, opts.files0From)
@@ -68,6 +71,12 @@ func (p *Prog) Run(ctx context.Context, args ...string) (runErr error) {
 	if len(tokens) > 0 {
 		var err error
 		expr, err = parseExpr(p.Runtime, p.Now(), tokens, opts.follow)
+		if errors.Is(err, errHelp) {
+			return p.writeText(usage)
+		}
+		if errors.Is(err, errVersion) {
+			return p.writeText(stdopts.VersionText("find"))
+		}
 		if err != nil {
 			stdopts.Errorf(p.Runtime, "find", "%v", err)
 			stdopts.TryHelp(p.Runtime, "find")
@@ -151,6 +160,15 @@ func (p *Prog) Run(ctx context.Context, args ...string) (runErr error) {
 	}
 	if s.failed || s.execFailed {
 		return &coreutils.ExitError{Code: 1}
+	}
+	return nil
+}
+
+// writeText writes the help or version text directly to the standard
+// output, reporting a failed write.
+func (p *Prog) writeText(text string) error {
+	if _, err := io.WriteString(p.Stdout, text); err != nil {
+		return &coreutils.ExitError{Code: 1, Err: err}
 	}
 	return nil
 }
@@ -335,6 +353,7 @@ type options struct {
 	minDepth   int // from which level the files are acted on
 	ignoreRace bool
 	files0From string
+	debugHelp  bool // -D help was given
 }
 
 // optSet describes the options of find. It holds no short options, since
@@ -449,6 +468,8 @@ file found. The expression combines the primaries below with ! (not), -a
          like !, negates the expression that follows
   -nouser
          true when no user owns the file
+  -nowarn
+         accepted and ignored: no warnings are issued
   -ok UTILITY [ARG]... ;
          like -exec, but asking for a confirmation first
   -okdir UTILITY [ARG]... ;
@@ -490,6 +511,8 @@ file found. The expression combines the primaries below with ! (not), -a
          changed
   -user UNAME
          true when the file belongs to the user UNAME
+  -warn
+         accepted and ignored: no warnings are issued
   -wholename PATTERN
          like -path
   -writable
@@ -502,7 +525,7 @@ file found. The expression combines the primaries below with ! (not), -a
 
 // parseFlags splits the arguments into the -H, -L, -P, -O, -D and
 // -files0-from options, the path operands, and the expression tokens.
-func parseFlags(args []string) (options, []string, []string, error) {
+func parseFlags(rt *coreutils.Runtime, args []string) (options, []string, []string, error) {
 	opts := options{follow: 'P', maxDepth: -1}
 	var i int
 options:
@@ -523,13 +546,12 @@ options:
 		case strings.HasPrefix(arg, "-O"):
 			level := arg[2:]
 			if level == "" {
-				if i+1 == len(args) {
-					return options{}, nil, nil, errors.New("you must specify a digit after the -O option")
-				}
-				i++
-				level = args[i]
+				return options{}, nil, nil, errors.New("The -O option must be immediately followed by a decimal integer")
 			}
-			if level == "" || !numparse.AllDigits(level) {
+			if !numparse.IsDigit(level[0]) {
+				return options{}, nil, nil, errors.New("Please specify a decimal number immediately after -O")
+			}
+			if !numparse.AllDigits(level) {
 				return options{}, nil, nil, fmt.Errorf("invalid optimisation level '%s'", level)
 			}
 			// The optimisation only reorders the evaluation, which this
@@ -539,9 +561,11 @@ options:
 				return options{}, nil, nil, errors.New("you must specify a debug option after -D")
 			}
 			i++
-			if err := checkDebug(args[i]); err != nil {
+			help, err := checkDebug(rt, args[i])
+			if err != nil {
 				return options{}, nil, nil, err
 			}
+			opts.debugHelp = opts.debugHelp || help
 			// Debugging output isn't implemented.
 		default:
 			break options
@@ -558,28 +582,46 @@ options:
 	return opts, paths, args[i:], nil
 }
 
-// debugFeatures are the debug options -D accepts.
+// debugFeatures are the debug options -D accepts, matched like GNU's.
 var debugFeatures = map[string]bool{
-	"Help": true, "Tree": true, "Search": true, "Stat": true,
-	"OptExprs": true, "Rates": true, "TreeOpt": true,
+	"exec": true, "opt": true, "rates": true, "search": true,
+	"stat": true, "time": true, "tree": true, "all": true,
 }
 
-// checkDebug validates a -D option argument, whose feature names are
-// matched without case distinctions, like GNU find does.
-func checkDebug(value string) error {
+// debugHelp is the list -D help writes.
+const debugHelp = `Valid arguments for -D:
+exec       Show diagnostic information relating to -exec, -execdir, -ok and -okdir
+opt        Show diagnostic information relating to optimisation
+rates      Indicate how often each predicate succeeded
+search     Navigate the directory tree verbosely
+stat       Trace calls to stat(2) and lstat(2)
+time       Show diagnostic information relating to time-of-day and timestamp comparisons
+tree       Display the expression tree
+all        Set all of the debug flags (but help)
+help       Explain the various -D options
+`
+
+// checkDebug warns about the unknown debug features of a -D argument and
+// reports whether help was asked for.
+func checkDebug(rt *coreutils.Runtime, value string) (help bool, err error) {
+	empty := true
 	for feature := range strings.SplitSeq(value, ",") {
-		known := false
-		for name := range debugFeatures {
-			if strings.EqualFold(name, feature) {
-				known = true
-				break
-			}
+		if feature == "" {
+			continue
 		}
-		if !known {
-			return fmt.Errorf("unknown debug option '%s'", feature)
+		empty = false
+		if feature == "help" {
+			help = true
+			continue
+		}
+		if !debugFeatures[feature] {
+			stdopts.Errorf(rt, "find", "Ignoring unrecognised debug flag '%s'", feature)
 		}
 	}
-	return nil
+	if empty {
+		return false, errors.New("Empty argument to the -D option.")
+	}
+	return help, nil
 }
 
 // isExprStart reports whether an argument begins the expression: the first
