@@ -943,6 +943,11 @@ func TestRunStuckInput(t *testing.T) {
 
 func TestRunSkipError(t *testing.T) {
 	readFailure := errors.New("read failure")
+	stdinFile, err := fsx.MemoryFS{"in.txt": {Data: []byte("abc"), Mode: 0o666}}.Open("in.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdinFile.Close() })
 	tests := []ddCase{
 		{
 			Name:     "a read error while skipping stops the copy",
@@ -977,6 +982,20 @@ func TestRunSkipError(t *testing.T) {
 				"out.txt": "",
 			},
 			WantErr: "dd: 'in.txt': cannot skip to specified offset\n" +
+				"0+0 records in\n0+0 records out\n",
+		},
+		{
+			Name:  "skipping bytes past the end of a seekable file warns",
+			Args:  []string{"if=in.txt", "skip=5B"},
+			Files: map[string]string{"in.txt": "abc"},
+			WantErr: "dd: 'in.txt': cannot skip to specified offset\n" +
+				"0+0 records in\n0+0 records out\n",
+		},
+		{
+			Name:  "skipping past the end of a regular standard input warns",
+			Stdin: stdinFile,
+			Args:  []string{"ibs=2", "skip=3"},
+			WantErr: "dd: 'standard input': cannot skip to specified offset\n" +
 				"0+0 records in\n0+0 records out\n",
 		},
 		{
