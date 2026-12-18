@@ -55,7 +55,7 @@ func newFilePrinter(p *Prog, m *matcher, in searchInput, opts options, multiple 
 				size /= 10
 			}
 		} else {
-			w.numWidth = 20
+			w.numWidth = 19
 		}
 	}
 	return w

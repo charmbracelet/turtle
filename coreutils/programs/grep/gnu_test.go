@@ -577,11 +577,17 @@ func TestRunPrefixes(t *testing.T) {
 		},
 		{
 			// The numbers of an input of unknown size, like the standard
-			// input, take the widest width, like GNU grep does.
+			// input, take GNU grep's 19 digit width.
 			name:  "initial tab on the standard input",
 			args:  []string{"-n", "-T", "foo"},
 			stdin: bytes.NewBufferString("foo\n"),
-			want:  "                   1:\tfoo\n",
+			want:  "                  1:\tfoo\n",
+		},
+		{
+			name:  "initial tab byte offset on the standard input",
+			args:  []string{"-b", "-T", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "                  0:\tfoo\n",
 		},
 		{
 			name:  "field order whatever the option order",
