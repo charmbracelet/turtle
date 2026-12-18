@@ -486,6 +486,12 @@ func TestRunLineCommands(t *testing.T) {
 			Want:  strings.Repeat("\\", 9) + "\n" + strings.Repeat("\\", 4) + "$\n",
 		},
 		{
+			Name:  "l allows blanks before its width",
+			Stdin: strings.NewReader(strings.Repeat("x", 10) + "\n"),
+			Args:  []string{"l 5;d"},
+			Want:  strings.Repeat("x", 4) + "\\\n" + strings.Repeat("x", 4) + "\\\n" + strings.Repeat("x", 2) + "$\n",
+		},
+		{
 			Name:  "l takes a wrap width as its argument",
 			Stdin: strings.NewReader(strings.Repeat("x", 15) + "\n"),
 			Args:  []string{"l10;d"},

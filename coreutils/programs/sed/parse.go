@@ -222,6 +222,7 @@ func (p *parser) command() (*command, error) {
 	case ':', 'b', 't', 'T':
 		cmd.label = p.labelArg()
 	case 'l':
+		p.blanks()
 		if p.peek() >= '0' && p.peek() <= '9' {
 			if p.posix {
 				return nil, gnuErr("the width of the l command")
