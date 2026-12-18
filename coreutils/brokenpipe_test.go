@@ -52,6 +52,7 @@ import (
 	"charm.land/turtle/coreutils/programs/stat"
 	"charm.land/turtle/coreutils/programs/sum"
 	"charm.land/turtle/coreutils/programs/tar"
+	"charm.land/turtle/coreutils/programs/tee"
 	"charm.land/turtle/coreutils/programs/tr"
 	"charm.land/turtle/coreutils/programs/tty"
 	"charm.land/turtle/coreutils/programs/turtlebox"
@@ -352,6 +353,65 @@ func TestBrokenPipeStopsPromptly(t *testing.T) {
 			}
 			if got := in.reads.Load(); got > 2<<20 {
 				t.Errorf("read %d bytes after broken pipe, expected prompt stop", got)
+			}
+		})
+	}
+}
+
+func TestTeeBrokenPipeModesDirect(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		args          []string
+		wantCode      int
+		wantErrPrefix string
+		wantFile      string
+	}{
+		{"default stops silently with 141", []string{"out.txt"}, sigpipeExit, "", ""},
+		{"p writes around broken pipe", []string{"-p", "out.txt"}, 0, "", "hello\n"},
+		{"warn-nopipe writes around broken pipe", []string{"--output-error=warn-nopipe", "out.txt"}, 0, "", "hello\n"},
+		{"exit-nopipe writes around broken pipe", []string{"--output-error=exit-nopipe", "out.txt"}, 0, "", "hello\n"},
+		{"warn diagnoses broken pipe and keeps writing", []string{"--output-error=warn", "out.txt"}, 1, "tee: standard output: ", "hello\n"},
+		{"exit diagnoses broken pipe and stops", []string{"--output-error=exit", "out.txt"}, 1, "tee: standard output: ", ""},
+	}
+
+	pipes := []struct {
+		name string
+		open func(t *testing.T) io.Writer
+	}{
+		{"os.Pipe", closedOSPipe},
+		{"io.Pipe", closedIOPipe},
+	}
+
+	for _, pipe := range pipes {
+		t.Run(pipe.name, func(t *testing.T) {
+			t.Parallel()
+			for _, tc := range tests {
+				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
+					fsys := fsx.MemoryFS{}
+					var stderr bytes.Buffer
+					rt := &coreutils.Runtime{
+						Stdin:  strings.NewReader("hello\n"),
+						Stdout: pipe.open(t),
+						Stderr: &stderr,
+						FS:     fsys,
+					}
+					err := tee.New(rt).Run(t.Context(), tc.args...)
+					if code := exitCode(t, err); code != tc.wantCode {
+						t.Errorf("exit code = %d, want %d (err = %v)", code, tc.wantCode, err)
+					}
+					switch {
+					case tc.wantErrPrefix == "" && stderr.Len() != 0:
+						t.Errorf("stderr = %q, want empty", stderr.String())
+					case tc.wantErrPrefix != "" && !strings.HasPrefix(stderr.String(), tc.wantErrPrefix):
+						t.Errorf("stderr = %q, want prefix %q", stderr.String(), tc.wantErrPrefix)
+					}
+					if got := string(fsys["out.txt"].Data); got != tc.wantFile {
+						t.Errorf("out.txt = %q, want %q", got, tc.wantFile)
+					}
+				})
 			}
 		})
 	}
