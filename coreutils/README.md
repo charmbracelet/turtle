@@ -234,7 +234,7 @@ We also document [deviations](DEVIATIONS.md) from the POSIX and GNU specs.
 | Text | `patch`* | Apply a diff file to an original | [✅](spec/posix/patch.md) | ✅ |
 | Search / Filtering | `find`* | Find files matching given criteria | [✅](spec/posix/find.md) | [✅](https://web.archive.org/web/https://www.gnu.org/software/findutils/manual/html_node/find_html/Invoking-find.html) |
 | Search / Filtering | `grep`* | Print lines matching a pattern | [✅](spec/posix/grep.md) | [✅](https://www.gnu.org/software/grep/manual/grep.html) |
-| Search / Filtering | `xargs` | Build and execute command lines | [✅](spec/posix/xargs.md) | [❌](https://web.archive.org/web/https://www.gnu.org/software/findutils/manual/html_node/find_html/Invoking-xargs.html) |
+| Search / Filtering | `xargs`* | Build and execute command lines | [✅](spec/posix/xargs.md) | [❌](https://web.archive.org/web/https://www.gnu.org/software/findutils/manual/html_node/find_html/Invoking-xargs.html) |
 | System / Process | `date`* | Print or set the date and time | [✅](spec/posix/date.md) | [✅](spec/gnu/date-invocation.md) |
 | System / Process | `env` | Run a command in a modified environment | [✅](spec/posix/env.md) | [✅](spec/gnu/env-invocation.md) |
 | System / Process | `id`* | Print user and group IDs | [✅](spec/posix/id.md) | [✅](spec/gnu/id-invocation.md) |

@@ -111,10 +111,17 @@ func (w *Writer) Errorf(format string, args ...any) {
 	stdopts.Errorf(w.rt, w.prog, format, args...)
 }
 
+// Err returns the sticky write error recorded by w, if any, as a [*WriteError].
+func (w *Writer) Err() error {
+	_, err := w.buf.Write(nil)
+	return wrap(err)
+}
+
 // Finish flushes w at the end of a run which returned err. A write error,
 // from the run or the flush, is reported as "prog: write error: ..." and
-// turned into an exit error with code; any other error is returned as is.
-// A context error of the run is always returned as is.
+// turned into an exit error with code, except for a broken pipe which prints
+// nothing and exits with [stdopts.SigpipeStatus]; any other error is returned
+// as is. A context error of the run is always returned as is.
 func (w *Writer) Finish(code int, err error) error {
 	ferr := w.Flush()
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -124,8 +131,7 @@ func (w *Writer) Finish(code int, err error) error {
 		err = ferr
 	}
 	if writeErr, ok := errors.AsType[*WriteError](err); ok {
-		stdopts.Errorf(w.rt, w.prog, "write error: %v", writeErr.Err)
-		return &coreutils.ExitError{Code: code, Err: writeErr.Err}
+		return stdopts.ReportWriteError(w.rt, w.prog, code, writeErr.Err)
 	}
 	return err
 }

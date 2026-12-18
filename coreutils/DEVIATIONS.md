@@ -716,6 +716,12 @@
 * Takes the name from the `USER` or `LOGNAME` environment variables, since
   the isolated runtime exposes no user database.
 
+### xargs
+
+* In-process utilities whose output pipe breaks return exit status 141
+  rather than dying from a signal, so they are treated as ordinary nonzero
+  exits (123) rather than triggering the killed-by-signal (125) stop rule.
+
 ### unzip
 
 * Follows the Info-ZIP unzip interface, taking its messages and exit
