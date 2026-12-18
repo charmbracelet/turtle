@@ -383,6 +383,8 @@ func TestGzipUsage(t *testing.T) {
 		{"an empty suffix", []string{"-S", "", "a.txt"}, "gzip: '': invalid suffix\n"},
 		{"an empty long suffix", []string{"--suffix=", "a.txt"}, "gzip: '': invalid suffix\n"},
 		{"a suffix with a slash", []string{"-S", "a/b", "a.txt"}, "gzip: suffix contains '/'\n"},
+		{"a slash suffix before --help", []string{"-S", "/", "--help"}, "gzip: suffix contains '/'\n"},
+		{"a long slash suffix before --version", []string{"--suffix=/", "--version"}, "gzip: suffix contains '/'\n"},
 	}
 
 	for _, test := range tests {

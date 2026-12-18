@@ -72,16 +72,16 @@ func newProg(rt *coreutils.Runtime, name string, defaults func(*zcore.Options)) 
 // It returns a [*coreutils.ExitError] when an operand failed or was skipped,
 // and the context error when ctx is done.
 func (p *Prog) Run(ctx context.Context, args ...string) error {
+	argv := append(envOptions(p.Getenv("GZIP")), args...)
+	if hasSlashSuffix(argv) {
+		return p.optionError(errSlashSuffix)
+	}
 	if done, err := stdopts.Check(p.Runtime, p.base.Prog, Usage(p.base.Prog), optSet, args); done {
 		return err
 	}
-	set, err := parseFlags(append(envOptions(p.Getenv("GZIP")), args...), p.base)
+	set, err := parseFlags(argv, p.base)
 	if err != nil {
-		fmt.Fprintf(p.Stderr, "%s: %v\n", p.base.Prog, err)
-		if !errors.Is(err, errEmptySuffix) && !errors.Is(err, errSlashSuffix) {
-			stdopts.TryHelp(p.Runtime, p.base.Prog)
-		}
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return p.optionError(err)
 	}
 	switch {
 	case set.help:
@@ -92,6 +92,15 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		return nil
 	}
 	return zcore.Run(ctx, p.Runtime, set.Options, set.operands)
+}
+
+// optionError reports an option error and returns the exit error for it.
+func (p *Prog) optionError(err error) error {
+	fmt.Fprintf(p.Stderr, "%s: %v\n", p.base.Prog, err)
+	if !errors.Is(err, errEmptySuffix) && !errors.Is(err, errSlashSuffix) {
+		stdopts.TryHelp(p.Runtime, p.base.Prog)
+	}
+	return &coreutils.ExitError{Code: 1, Err: err}
 }
 
 // settings are the parsed options of the utility, plus the requests which make
@@ -136,6 +145,29 @@ var (
 
 // errStop ends option parsing once -h or -V is handled.
 var errStop = errors.New("stop")
+
+// hasSlashSuffix reports whether a -S suffix containing a slash appears
+// before any help, version or invalid option, as GNU gzip checks it as soon
+// as the option is read.
+func hasSlashSuffix(args []string) bool {
+	found := false
+	_, _ = optSet.Parse(args, func(opt rune, value string) error {
+		switch opt {
+		case 'S':
+			if strings.Contains(value, "/") {
+				found = true
+				return errStop
+			}
+		case 'h', 'V':
+			return errStop
+		case 'c', 'd', 'f', 'k', 'N', 'n', 'q', 'r', 't', 'v', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		default:
+			return errStop
+		}
+		return nil
+	})
+	return found
+}
 
 // parseFlags parses args on top of the base options of the program. Option
 // parsing stops at the first operand or at "--".
