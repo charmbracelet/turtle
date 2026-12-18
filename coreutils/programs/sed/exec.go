@@ -449,10 +449,7 @@ func (r *runner) exec() (ctrl, error) {
 				return ctrlEnd, err
 			}
 		case 'a':
-			// With a range, the text goes out once its last line ends.
-			if c.a2 == nil || c.neg || c.rangeEnd {
-				r.pending = append(r.pending, pendingOut{kind: 'a', text: c.text})
-			}
+			r.pending = append(r.pending, pendingOut{kind: 'a', text: c.text})
 		case 'b':
 			next = c.jump
 		case 'c':
@@ -489,11 +486,8 @@ func (r *runner) exec() (ctrl, error) {
 		case 'H':
 			r.hold = append(append(r.hold, r.sep...), r.pattern...)
 		case 'i':
-			// With a range, the text goes out once, before its first line.
-			if c.a2 == nil || c.neg || c.rangeStart {
-				if err := r.write(c.text + r.sep); err != nil {
-					return ctrlEnd, err
-				}
+			if err := r.write(c.text + r.sep); err != nil {
+				return ctrlEnd, err
 			}
 		case 'l':
 			width := c.width
@@ -553,9 +547,7 @@ func (r *runner) exec() (ctrl, error) {
 			r.quitting = true
 			return ctrlDone, nil
 		case 'r':
-			if c.a2 == nil || c.neg || c.rangeEnd {
-				r.pending = append(r.pending, pendingOut{kind: 'r', file: c.file})
-			}
+			r.pending = append(r.pending, pendingOut{kind: 'r', file: c.file})
 		case 'R':
 			line, ok, err := r.nextFileLine(c)
 			if err != nil {
@@ -616,7 +608,6 @@ func (r *runner) setExit(c *command) {
 func (r *runner) selected(c *command) bool {
 	sel := true
 	c.rangeEnd = false
-	c.rangeStart = false
 	switch {
 	case c.a1 == nil:
 	case c.a2 == nil:
@@ -629,7 +620,6 @@ func (r *runner) selected(c *command) bool {
 			}
 		} else if r.matches(c.a1) {
 			c.inRange = true
-			c.rangeStart = true
 			// A +N or ~N second address closes on a line counted from the
 			// one opening the range, and the 0 first address lets the
 			// second one close it on its own opening line.

@@ -63,6 +63,43 @@ func TestRunTextCommands(t *testing.T) {
 			Want:  "a\na\nX\nc\nc\n",
 		},
 		{
+			Name:  "a writes the text on every line of a range",
+			Stdin: strings.NewReader("1\n2\n3\n4\n"),
+			Args:  []string{`2,3a\X`},
+			Want:  "1\n2\nX\n3\nX\n4\n",
+		},
+		{
+			Name:  "i writes the text on every line of a range",
+			Stdin: strings.NewReader("1\n2\n3\n4\n"),
+			Args:  []string{`2,3i\X`},
+			Want:  "1\nX\n2\nX\n3\n4\n",
+		},
+		{
+			Name:  "r runs on every line of a range",
+			FS:    stringsFS(map[string]string{"r.txt": "FILE\n"}),
+			Stdin: strings.NewReader("1\n2\n3\n"),
+			Args:  []string{"2,3r r.txt"},
+			Want:  "1\n2\nFILE\n3\nFILE\n",
+		},
+		{
+			Name:  "a runs on every line of a +N range",
+			Stdin: strings.NewReader("1\n2\n3\n4\n"),
+			Args:  []string{`2,+1a\X`},
+			Want:  "1\n2\nX\n3\nX\n4\n",
+		},
+		{
+			Name:  "i runs on every line of a ~N range",
+			Stdin: strings.NewReader("1\n2\n3\n4\n"),
+			Args:  []string{`2,~3i\X`},
+			Want:  "1\nX\n2\nX\n3\n4\n",
+		},
+		{
+			Name:  "a runs when a range stays open to the end",
+			Stdin: strings.NewReader("1\n2\n3\n4\n"),
+			Args:  []string{`2,/nomatch/a\X`},
+			Want:  "1\n2\nX\n3\nX\n4\nX\n",
+		},
+		{
 			Name:  "c writes the text only at the end of a range",
 			Stdin: strings.NewReader("1\n2\n3\n4\n"),
 			Args:  []string{"2,3c\\\nX"},
@@ -73,6 +110,18 @@ func TestRunTextCommands(t *testing.T) {
 			Stdin: strings.NewReader("1\n2\n3\n"),
 			Args:  []string{"$,$c\\\nX"},
 			Want:  "1\n2\nX\n",
+		},
+		{
+			Name:  "c writes once at the end of a +N range",
+			Stdin: strings.NewReader("1\n2\n3\n4\n5\n"),
+			Args:  []string{`2,+2c\X`},
+			Want:  "1\nX\n5\n",
+		},
+		{
+			Name:  "a runs on every line a negated range selects",
+			Stdin: strings.NewReader("1\n2\n3\n4\n"),
+			Args:  []string{`2,3!a\X`},
+			Want:  "1\nX\n2\n3\n4\nX\n",
 		},
 		{
 			Name:  "c writes the text on every line a negated range selects",
