@@ -94,6 +94,58 @@ func TestRunDefaults(t *testing.T) {
 	testutil.Run(t, New, tests)
 }
 
+func TestRunLeadingBlanks(t *testing.T) {
+	tests := []testutil.Case{
+		{
+			Name:  "whole lines ignore leading blanks",
+			Stdin: strings.NewReader("  b\n a\n"),
+			Args:  []string{"-b"},
+			Want:  " a\n  b\n",
+		},
+		{
+			Name:  "tabs are blanks too",
+			Stdin: strings.NewReader("\tb\na\n"),
+			Args:  []string{"-b"},
+			Want:  "a\n\tb\n",
+		},
+		{
+			Name:  "the fallback keeps the leading blanks",
+			Stdin: strings.NewReader(" b\nb\n"),
+			Args:  []string{"-b"},
+			Want:  " b\nb\n",
+		},
+		{
+			Name:  "equal keys after stripping are unique",
+			Stdin: strings.NewReader(" b\n a\nb\n"),
+			Args:  []string{"-b", "-u"},
+			Want:  " a\n b\n",
+		},
+		{
+			Name:  "a sorted input passes the check",
+			Stdin: strings.NewReader("a\n b\n"),
+			Args:  []string{"-b", "-c"},
+		},
+		{
+			Name:     "a disordered input fails the check",
+			Stdin:    strings.NewReader(" b\na\n"),
+			Args:     []string{"-b", "-c"},
+			WantErr:  "sort: -:2: disorder: a\n",
+			WantExit: 1,
+		},
+		{
+			Name: "leading blanks are stripped when merging",
+			FS: fsx.MemoryFS{
+				"one.txt": {Data: []byte(" b\n")},
+				"two.txt": {Data: []byte(" a\n")},
+			},
+			Args: []string{"-b", "-m", "one.txt", "two.txt"},
+			Want: " a\n b\n",
+		},
+	}
+
+	testutil.Run(t, New, tests)
+}
+
 func TestRunFiles(t *testing.T) {
 	tests := []testutil.Case{
 		{

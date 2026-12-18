@@ -103,7 +103,7 @@ func (ord ordering) union(other ordering) ordering {
 // bytes significant and only -r in effect, unless -u or -s was given.
 func (opts options) compareLines(a, b sortLine) int {
 	if len(opts.keys) == 0 {
-		if c := opts.global.compare(a.data, b.data); c != 0 {
+		if c := opts.global.compare(opts.wholeKey(a.data), opts.wholeKey(b.data)); c != 0 {
 			return c
 		}
 	} else {
@@ -128,7 +128,7 @@ func (opts options) compareLines(a, b sortLine) int {
 // equalKeys reports whether two lines have equal keys.
 func (opts options) equalKeys(a, b sortLine) bool {
 	if len(opts.keys) == 0 {
-		return opts.global.compare(a.data, b.data) == 0
+		return opts.global.compare(opts.wholeKey(a.data), opts.wholeKey(b.data)) == 0
 	}
 	for i := range opts.keys {
 		ka := a.data[a.keys[i].start:a.keys[i].end]
@@ -138,6 +138,15 @@ func (opts options) equalKeys(a, b sortLine) bool {
 		}
 	}
 	return true
+}
+
+// wholeKey returns the part of a whole line that the global ordering
+// compares, leaving out its leading blanks when -b is given.
+func (opts options) wholeKey(data []byte) []byte {
+	if opts.leadingBlanks {
+		return data[skipBlanks(data, 0):]
+	}
+	return data
 }
 
 // line returns a line with the byte ranges of its keys computed into keys,
