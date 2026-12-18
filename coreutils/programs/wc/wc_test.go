@@ -263,6 +263,50 @@ func TestRunWords(t *testing.T) {
 	}
 }
 
+func TestSpaceBytes(t *testing.T) {
+	for b := range 256 {
+		repeated := uint64(b) * 0x0101010101010101
+		want := uint64(0)
+		if isSpace(byte(b)) {
+			want = highBits
+		}
+		if got := spaceBytes(repeated); got != want {
+			t.Errorf("spaceBytes(repeated %#x) = %#x, want %#x", b, got, want)
+		}
+	}
+}
+
+func TestScannerWords(t *testing.T) {
+	tests := []struct {
+		name   string
+		chunks []string
+		want   int
+		inWord bool
+	}{
+		{name: "empty", chunks: []string{""}, want: 0, inWord: false},
+		{name: "one word", chunks: []string{"hello"}, want: 1, inWord: true},
+		{name: "only spaces", chunks: []string{" \t\n\v\f\r"}, want: 0, inWord: false},
+		{name: "words and blanks", chunks: []string{"a b\tc\nd"}, want: 4, inWord: true},
+		{name: "non-ascii bytes are word bytes", chunks: []string{"\xff \x80\xa1 \xa0"}, want: 3, inWord: true},
+		{name: "word split across chunks", chunks: []string{"hel", "lo wor", "ld"}, want: 2, inWord: true},
+		{name: "space split across chunks", chunks: []string{"hello ", " world"}, want: 2, inWord: true},
+		{name: "eight byte word continued", chunks: []string{"abcdefgh", "ij"}, want: 1, inWord: true},
+		{name: "space at end of eight bytes", chunks: []string{"abcdefg ", "x"}, want: 2, inWord: true},
+		{name: "long word before a one byte word", chunks: []string{strings.Repeat("a", 16) + " b"}, want: 2, inWord: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var s scanner
+			for _, chunk := range tt.chunks {
+				s.words([]byte(chunk))
+			}
+			if s.c.words != tt.want || s.inWord != tt.inWord {
+				t.Errorf("words() = %d, inWord = %v; want %d, %v", s.c.words, s.inWord, tt.want, tt.inWord)
+			}
+		})
+	}
+}
+
 func TestRunChars(t *testing.T) {
 	tests := []testutil.Case{
 		{
