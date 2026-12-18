@@ -230,7 +230,12 @@ type options struct {
 // optSet describes the options of strings.
 var optSet = getopt.Set{
 	Valued: "nt",
-	Long:   map[string]rune{"print-file-name": 'f'},
+	Long: map[string]rune{
+		"all":             'a',
+		"bytes":           'n',
+		"print-file-name": 'f',
+		"radix":           't',
+	},
 }
 
 // usage describes the options of strings.
@@ -238,15 +243,15 @@ const usage = `Usage: strings [OPTION]... [FILE]...
 Print the sequences of printable characters of at least 4 bytes each found
 in the given files, or the standard input when no file is given.
 
-  -a
+  -a, --all
          scan the whole file, not only the loaded data segments
   -f, --print-file-name
          print the file name before each string
-  -n MIN
+  -n, --bytes=MIN
          print strings of at least MIN bytes (default 4)
   -o
          print the offsets in octal, like -t o
-  -t RADIX
+  -t, --radix=RADIX
          print the offsets in the given radix: d (decimal), o (octal) or
          x (hexadecimal)
 ` + stdopts.Tail
