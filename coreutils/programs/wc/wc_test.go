@@ -712,6 +712,46 @@ func TestRunErrors(t *testing.T) {
 			WantErr:  "wc: dir: invalid argument\n",
 			WantExit: 1,
 		},
+		{
+			Name:     "directory counts keep the selected fields",
+			FS:       testFS(),
+			Args:     []string{"-l", "dir"},
+			Want:     "0 dir\n",
+			WantErr:  "wc: dir: invalid argument\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "directory with total only writes the total",
+			FS:       testFS(),
+			Args:     []string{"--total=only", "dir"},
+			Want:     "0 0 0\n",
+			WantErr:  "wc: dir: invalid argument\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "directory with total always writes its row and the total",
+			FS:       testFS(),
+			Args:     []string{"--total=always", "dir"},
+			Want:     "0 0 0 dir\n0 0 0 total\n",
+			WantErr:  "wc: dir: invalid argument\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "directory with total never skips the total",
+			FS:       testFS(),
+			Args:     []string{"--total=never", "dir", "file.txt"},
+			Want:     "0 0 0 dir\n2 4 20 file.txt\n",
+			WantErr:  "wc: dir: invalid argument\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "missing file and directory both report and still total",
+			FS:       testFS(),
+			Args:     []string{"missing.txt", "dir", "file.txt"},
+			Want:     "0 0 0 dir\n2 4 20 file.txt\n2 4 20 total\n",
+			WantErr:  "wc: missing.txt: file does not exist\nwc: dir: invalid argument\n",
+			WantExit: 1,
+		},
 	}
 
 	testutil.Run(t, New, tests)
