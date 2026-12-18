@@ -1,8 +1,10 @@
 package grep
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"path"
 	"regexp"
 	"strconv"
@@ -185,21 +187,34 @@ func (o *options) addSelector(pattern string, include bool) error {
 	return nil
 }
 
-// count parses the argument of a context or max count option. A max count
-// of -1 means infinity.
+// count parses the argument of a context or max count option. A negative
+// max count means infinity, and values outside int64 clamp or fail as GNU
+// grep does.
 func count(value string, max bool) (int64, error) {
-	n, err := strconv.ParseInt(value, 10, 64)
-	min := int64(0)
-	if max {
-		min = -1
-	}
-	if err != nil || n < min {
-		if max {
-			return 0, fmt.Errorf("invalid max count '%s'", value)
+	s := strings.TrimLeft(value, " \t\n\v\f\r")
+	n, err := strconv.ParseInt(s, 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		switch {
+		case !strings.HasPrefix(s, "-"):
+			return math.MaxInt64, nil
+		case max:
+			return -1, nil
 		}
-		return 0, fmt.Errorf("invalid context length argument '%s'", value)
+	} else if err == nil {
+		if max {
+			if n < 0 {
+				return -1, nil
+			}
+			return n, nil
+		}
+		if n >= 0 {
+			return n, nil
+		}
 	}
-	return n, nil
+	if max {
+		return 0, fmt.Errorf("invalid max count '%s'", value)
+	}
+	return 0, fmt.Errorf("invalid context length argument '%s'", value)
 }
 
 // expandContextArgs rewrites the old-style -NUM context options, which

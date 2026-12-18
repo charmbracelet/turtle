@@ -280,6 +280,36 @@ func TestRunOptionM(t *testing.T) {
 			want:  "foo\nfoo\n",
 		},
 		{
+			name:  "negative count is unlimited",
+			args:  []string{"-m", "-5", "foo"},
+			stdin: bytes.NewBufferString("foo\nbar\nfoo\n"),
+			want:  "foo\nfoo\n",
+		},
+		{
+			name:  "leading space is accepted",
+			args:  []string{"-m", " 2", "foo"},
+			stdin: bytes.NewBufferString("foo\nfoo\nfoo\n"),
+			want:  "foo\nfoo\n",
+		},
+		{
+			name:  "overflow clamps to unlimited",
+			args:  []string{"-m", "999999999999999999999999", "foo"},
+			stdin: bytes.NewBufferString("foo\nbar\nfoo\n"),
+			want:  "foo\nfoo\n",
+		},
+		{
+			name:  "negative overflow is unlimited",
+			args:  []string{"-m", "-999999999999999999999999", "foo"},
+			stdin: bytes.NewBufferString("foo\nbar\nfoo\n"),
+			want:  "foo\nfoo\n",
+		},
+		{
+			name:     "trailing space is refused",
+			args:     []string{"-m", "2 ", "foo"},
+			wantErr:  "grep: invalid max count '2 '\nTry 'grep --help' for more information.\n",
+			wantCode: 2,
+		},
+		{
 			name:  "count is capped",
 			args:  []string{"-m", "1", "-c", "foo"},
 			stdin: bytes.NewBufferString("foo\nfoo\nfoo\n"),
@@ -688,6 +718,24 @@ func TestRunContext(t *testing.T) {
 			stdin: bytes.NewBufferString("foo\nz\n"),
 			files: fsx.MemoryFS{"b": {Data: []byte("foo\n")}},
 			want:  "(standard input):foo\n(standard input)-z\n--\nb:foo\n",
+		},
+		{
+			name:  "leading space context",
+			args:  []string{"-A", " 1", "three"},
+			stdin: bytes.NewBufferString(input),
+			want:  "three\nfour\n",
+		},
+		{
+			name:  "overflow context clamps",
+			args:  []string{"-A", "999999999999999999999999", "three"},
+			stdin: bytes.NewBufferString(input),
+			want:  "three\nfour\nfive\n",
+		},
+		{
+			name:     "negative context is refused",
+			args:     []string{"-A", "-1", "three"},
+			wantErr:  "grep: invalid context length argument '-1'\nTry 'grep --help' for more information.\n",
+			wantCode: 2,
 		},
 		{
 			name:     "invalid context",
