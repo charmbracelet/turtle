@@ -466,7 +466,7 @@ func TestRunContinuesAfterPermissionAndCloseErrors(t *testing.T) {
 }
 
 func TestASCIIPrint(t *testing.T) {
-	for c := 0; c < 256; c++ {
+	for c := range 256 {
 		if got, want := asciiPrint[byte(c)], c >= ' ' && c < 0x7f; got != want {
 			t.Errorf("asciiPrint[%d] = %v, want %v", c, got, want)
 		}
