@@ -24,7 +24,7 @@ type searchInput struct {
 // label returns the name of the input as the output writes it.
 func (in searchInput) label(opts options) string {
 	if in.stdin {
-		if opts.label != "" {
+		if opts.labelSet {
 			return opts.label
 		}
 		return "(standard input)"

@@ -35,6 +35,7 @@ type options struct {
 	filename int8
 
 	label        string
+	labelSet     bool
 	initialTab   bool
 	lineBuffered bool // --line-buffered
 	nullName     bool // -Z

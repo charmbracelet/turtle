@@ -342,7 +342,7 @@ func parseFlags(args []string) (options, []string, error) {
 		case optInclude:
 			return opts.addSelector(value, true)
 		case optLabel:
-			opts.label = value
+			opts.label, opts.labelSet = value, true
 		case optLineBuffered:
 			opts.lineBuffered = true
 		case optMmap:

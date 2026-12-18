@@ -253,7 +253,7 @@ func splitPatterns(list string) []string {
 // the label of the standard input.
 func fileLabel(in input.Input, opts options) string {
 	if in.Stdin {
-		if opts.label != "" {
+		if opts.labelSet {
 			return opts.label
 		}
 		return "(standard input)"

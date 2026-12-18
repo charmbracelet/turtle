@@ -540,6 +540,30 @@ func TestRunPrefixes(t *testing.T) {
 			want:  "x.c:foo\n",
 		},
 		{
+			name:  "empty label of the standard input",
+			args:  []string{"-H", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  ":foo\n",
+		},
+		{
+			name:  "empty label with file names",
+			args:  []string{"-l", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "\n",
+		},
+		{
+			name:  "empty label with counts",
+			args:  []string{"-c", "-H", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  ":1\n",
+		},
+		{
+			name:  "empty label with a NUL separator",
+			args:  []string{"-H", "-Z", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "\x00foo\n",
+		},
+		{
 			name:  "initial tab",
 			args:  []string{"-n", "-T", "foo", "a"},
 			files: fsx.MemoryFS{"a": {Data: []byte("foo\n")}},
