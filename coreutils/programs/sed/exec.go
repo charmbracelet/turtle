@@ -11,8 +11,6 @@ import (
 	"os"
 	pathpkg "path"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
@@ -494,7 +492,7 @@ func (r *runner) exec() (ctrl, error) {
 			if width < 0 {
 				width = r.lWidth
 			}
-			if err := r.write(formatL(string(r.pattern), width)); err != nil {
+			if err := r.write(formatL(string(r.pattern), width, r.sep)); err != nil {
 				return ctrlEnd, err
 			}
 		case 'n':
@@ -718,45 +716,33 @@ func (r *runner) write(s string) error {
 
 // formatL renders the pattern space in the visually unambiguous form of the
 // l command, folding the line at the given width, or not at all when it
-// isn't positive.
-func formatL(s string, width int) string {
+// isn't positive. The fold backslash counts toward the width, and sep ends
+// both the folded lines and the record.
+func formatL(s string, width int, sep string) string {
 	var b strings.Builder
 	col := 0
 	write := func(str string) {
 		if width > 0 && col+len(str)+1 > width {
-			b.WriteString("\\\n")
+			b.WriteString("\\")
+			b.WriteString(sep)
 			col = 0
 		}
 		b.WriteString(str)
 		col += len(str)
 	}
-	for i := 0; i < len(s); {
+	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
 		case escapeSeq[c] != "":
 			write(escapeSeq[c])
-			i++
-		case c < 0x20 || c == 0x7f:
+		case c < 0x20 || c >= 0x7f:
 			write(fmt.Sprintf("\\%03o", c))
-			i++
 		default:
-			r, size := utf8.DecodeRuneInString(s[i:])
-			if r == utf8.RuneError && size == 1 {
-				write(fmt.Sprintf("\\%03o", c))
-				i++
-				continue
-			}
-			if unicode.IsPrint(r) {
-				write(s[i : i+size])
-			} else {
-				for j := i; j < i+size; j++ {
-					write(fmt.Sprintf("\\%03o", s[j]))
-				}
-			}
-			i += size
+			write(s[i : i+1])
 		}
 	}
-	b.WriteString("$\n")
+	b.WriteString("$")
+	b.WriteString(sep)
 	return b.String()
 }
 

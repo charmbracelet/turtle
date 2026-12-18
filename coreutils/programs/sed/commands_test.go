@@ -462,6 +462,12 @@ func TestRunLineCommands(t *testing.T) {
 			Want:  "\\001\\177$\n",
 		},
 		{
+			Name:  "l writes high bytes in octal",
+			Stdin: strings.NewReader("a\xc3\xa9\x80\xff\n"),
+			Args:  []string{"l;d"},
+			Want:  "a\\303\\251\\200\\377$\n",
+		},
+		{
 			Name:  "l writes the newlines of the pattern space escaped",
 			Stdin: strings.NewReader("a\nb\nc\n"),
 			Args:  []string{"N;l;d"},
@@ -1580,6 +1586,12 @@ func TestRunNullData(t *testing.T) {
 			Stdin: strings.NewReader("a\x00b\x00"),
 			Args:  []string{"--zero-terminated", "s/a/X/"},
 			Want:  "X\x00b\x00",
+		},
+		{
+			Name:  "-z l ends records and folds with NUL",
+			Stdin: strings.NewReader("abc\x00def\nghi\x00"),
+			Args:  []string{"-z", "-n", "l5;d"},
+			Want:  "abc$\x00def\\\x00\\ngh\\\x00i$\x00",
 		},
 	}
 	runCases(t, tests)
