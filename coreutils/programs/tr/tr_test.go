@@ -486,6 +486,60 @@ func TestRunTruncate(t *testing.T) {
 	testutil.Run(t, New, tests)
 }
 
+func TestRunByteTable(t *testing.T) {
+	tests := []testutil.Case{
+		{
+			Name:  "table translation across a chunk with multibyte input",
+			Stdin: strings.NewReader(strings.Repeat("a", chunkSize) + "é"),
+			Args:  []string{"a", "é"},
+			Want:  strings.Repeat("é", chunkSize) + "é",
+		},
+		{
+			Name:  "squeeze state crosses the table and rune paths",
+			Stdin: strings.NewReader("aééa"),
+			Args:  []string{"-s", "a", "é"},
+			Want:  "é",
+		},
+		{
+			Name:  "invalid bytes keep the squeeze state",
+			Stdin: strings.NewReader("\xffa\xfeaa"),
+			Args:  []string{"-s", "a"},
+			Want:  "\xffa\xfea",
+		},
+		{
+			Name:  "delete keeps multibyte characters around ASCII",
+			Stdin: strings.NewReader("\xffaé漢a"),
+			Args:  []string{"-d", "a"},
+			Want:  "\xffé漢",
+		},
+		{
+			Name:  "squeeze of a multibyte character",
+			Stdin: strings.NewReader("ééaéé"),
+			Args:  []string{"-s", "é"},
+			Want:  "éaé",
+		},
+	}
+
+	testutil.Run(t, New, tests)
+}
+
+var benchOut []byte
+
+func BenchmarkTranslateASCII(b *testing.B) {
+	t, err := newTranslator(&coreutils.Runtime{Stderr: new(bytes.Buffer)}, options{}, []string{"a-z", "A-Z"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	data := bytes.Repeat([]byte("abcdefghijklmnopqrstuvwxyz\n"), chunkSize/27+1)
+	out := make([]byte, 0, len(data))
+	b.SetBytes(int64(len(data)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		benchOut = t.translate(data, out[:0])
+	}
+}
+
 func TestRunErrors(t *testing.T) {
 	tests := []testutil.Case{
 		{

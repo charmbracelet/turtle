@@ -298,6 +298,7 @@ func newTranslator(rt *coreutils.Runtime, opts options, operands []string) (*tra
 			t.squeeze = setOf(members2)
 		}
 	}
+	t.buildTable()
 	return t, nil
 }
 
@@ -321,11 +322,67 @@ type translator struct {
 	// last is the last character written, used to squeeze repetitions.
 	last    rune
 	written bool
+
+	// table holds the transformation of each single byte, used for ASCII
+	// input before the rune decoding path.
+	table [256]tableEntry
+}
+
+// tableEntry is the transformation of one byte by the translator.
+type tableEntry struct {
+	char    rune
+	out     [4]byte
+	n       uint8
+	del     bool
+	squeeze bool
+}
+
+// buildTable fills the byte table from the translator's sets. Entries above
+// ASCII are computed from their rune values, but only ASCII bytes use them;
+// multibyte input still goes through the rune path.
+func (t *translator) buildTable() {
+	for b := range rune(0x100) {
+		e := &t.table[b]
+		if t.del.has(b) {
+			e.del = true
+			continue
+		}
+		char, raw, mapped := b, false, false
+		if t.replace != nil {
+			if m, found := t.replace[b]; found {
+				char, raw, mapped = m.Char, m.Raw, true
+			}
+		}
+		e.char = char
+		e.squeeze = t.squeeze.has(char)
+		if mapped {
+			if raw {
+				e.out[0] = byte(char)
+				e.n = 1
+			} else {
+				e.n = uint8(utf8.EncodeRune(e.out[:], char))
+			}
+		} else {
+			e.out[0] = byte(b)
+			e.n = 1
+		}
+	}
 }
 
 // translate transforms data, appending the result to out and returning it.
 func (t *translator) translate(data, out []byte) []byte {
 	for i := 0; i < len(data); {
+		if b := data[i]; b < utf8.RuneSelf {
+			e := &t.table[b]
+			if e.del || e.squeeze && t.written && t.last == e.char {
+				i++
+				continue
+			}
+			out = append(out, e.out[:e.n]...)
+			t.last, t.written = e.char, true
+			i++
+			continue
+		}
 		r, size := utf8.DecodeRune(data[i:])
 		key := r
 		if r == utf8.RuneError && size == 1 {
