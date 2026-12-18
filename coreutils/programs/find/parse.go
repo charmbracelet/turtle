@@ -17,6 +17,7 @@ import (
 	"charm.land/turtle/coreutils/internal/filemode"
 	"charm.land/turtle/coreutils/internal/glob"
 	"charm.land/turtle/coreutils/internal/gnudate"
+	"charm.land/turtle/coreutils/internal/numparse"
 	"charm.land/turtle/coreutils/internal/walk"
 )
 
@@ -380,7 +381,7 @@ func (p *parser) parseDepth(name string) (expr, error) {
 		return nil, err
 	}
 	n, err := strconv.Atoi(arg)
-	if err != nil || n < 0 {
+	if err != nil || n < 0 || !numparse.AllDigits(arg) {
 		return nil, fmt.Errorf("invalid argument '%s' to %s", arg, name)
 	}
 	if name == "-maxdepth" {
@@ -799,6 +800,10 @@ func parseNum(s string) (num, error) {
 	} else if strings.HasPrefix(s, "-") {
 		n.minus = true
 		s = s[1:]
+	}
+	s = strings.TrimPrefix(s, "+")
+	if !numparse.AllDigits(s) {
+		return num{}, errors.New("not a number")
 	}
 	v, err := strconv.ParseInt(s, 10, 64)
 	if err != nil {

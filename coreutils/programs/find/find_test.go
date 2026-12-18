@@ -460,6 +460,17 @@ func TestRunLinksUserGroup(t *testing.T) {
 			wantErr:  "find: 'nosuchgroup' is not the name of an existing group\nTry 'find --help' for more information.\n",
 			wantCode: 1,
 		},
+		{
+			name:     "signed count",
+			args:     []string{".", "-links", "+-1"},
+			wantErr:  "find: invalid argument '+-1' to -links\nTry 'find --help' for more information.\n",
+			wantCode: 1,
+		},
+		{
+			name:  "double plus count",
+			args:  []string{".", "-links", "++1"},
+			files: fsx.MemoryFS{"a": {}},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

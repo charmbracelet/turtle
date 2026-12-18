@@ -523,13 +523,12 @@ options:
 		case strings.HasPrefix(arg, "-O"):
 			level := arg[2:]
 			if level == "" {
-				if i+1 == len(args) {
-					return options{}, nil, nil, errors.New("you must specify a digit after the -O option")
-				}
-				i++
-				level = args[i]
+				return options{}, nil, nil, errors.New("The -O option must be immediately followed by a decimal integer")
 			}
-			if level == "" || !numparse.AllDigits(level) {
+			if !numparse.IsDigit(level[0]) {
+				return options{}, nil, nil, errors.New("Please specify a decimal number immediately after -O")
+			}
+			if !numparse.AllDigits(level) {
 				return options{}, nil, nil, fmt.Errorf("invalid optimisation level '%s'", level)
 			}
 			// The optimisation only reorders the evaluation, which this
