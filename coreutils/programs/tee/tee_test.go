@@ -6,7 +6,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -559,10 +558,6 @@ func TestRunOutputErrorOpen(t *testing.T) {
 }
 
 func TestRunOutputErrorPipes(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the standard streams of a test aren't pipes on Windows")
-	}
-
 	tests := []struct {
 		Name     string
 		Args     []string
@@ -575,7 +570,7 @@ func TestRunOutputErrorPipes(t *testing.T) {
 		{
 			Name:     "the default mode stops at a broken pipe",
 			file:     true,
-			WantExit: 1,
+			WantExit: 141,
 			wantFile: "",
 		},
 		{

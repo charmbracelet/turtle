@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 
 	"charm.land/turtle/coreutils"
 
@@ -52,7 +51,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		return &coreutils.ExitError{Code: 1}
 	}
 
-	outputs := []output{{w: p.Stdout, label: "standard output", pipe: isPipe(p.Stdout)}}
+	outputs := []output{{w: p.Stdout, label: "standard output"}}
 	ok := true
 	for _, operand := range operands {
 		if operand == "" {
@@ -73,7 +72,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 			continue
 		}
 		defer f.Close()
-		outputs = append(outputs, output{w: f, label: operand, pipe: isPipe(f)})
+		outputs = append(outputs, output{w: f, label: operand})
 	}
 
 	if err := p.copy(ctx, outputs, opts.errMode); err != nil {
@@ -126,6 +125,9 @@ func (p *Prog) copy(ctx context.Context, outputs []output, mode errMode) error {
 			break
 		}
 	}
+	if c.brokenPipe != nil {
+		return stdopts.WriteExitError(1, c.brokenPipe)
+	}
 	if c.failed {
 		return &coreutils.ExitError{Code: 1}
 	}
@@ -172,6 +174,8 @@ type copier struct {
 	mode errMode
 	// failed reports whether some error asks for a non-zero exit status.
 	failed bool
+	// brokenPipe holds the error when copying ends on a broken pipe in default mode.
+	brokenPipe error
 	// stop ends the copying before the input is exhausted.
 	stop bool
 }
@@ -179,17 +183,19 @@ type copier struct {
 // writeError accounts for a failed write to out, which is already dropped
 // from the outputs of the run.
 func (c *copier) writeError(outputs []output, out *output, err error) {
-	if out.pipe && (c.mode == modeWarnNopipe || c.mode == modeExitNopipe) {
-		// A broken pipe goes unnoticed: the point of the nopipe modes is
-		// keeping the other outputs alive, and copying only ends when all
-		// of them became broken pipes.
-		c.stop = allFailed(outputs)
-		return
-	}
-	if out.pipe && c.mode == modeDefault {
-		c.failed = true
-		c.stop = true
-		return
+	if stdopts.IsBrokenPipe(err) {
+		if c.mode == modeWarnNopipe || c.mode == modeExitNopipe {
+			// A broken pipe goes unnoticed: the point of the nopipe modes is
+			// keeping the other outputs alive, and copying only ends when all
+			// of them became broken pipes.
+			c.stop = allFailed(outputs)
+			return
+		}
+		if c.mode == modeDefault {
+			c.brokenPipe = err
+			c.stop = true
+			return
+		}
 	}
 	stdopts.Errorf(c.p.Runtime, "tee", "%s: %v", out.label, err)
 	c.failed = true
@@ -206,18 +212,6 @@ func allFailed(outputs []output) bool {
 		}
 	}
 	return true
-}
-
-// isPipe reports whether writing to w goes to a pipe. Only a real file or a
-// standard stream answers for its status, so anything else, like a buffer,
-// isn't a pipe.
-func isPipe(w io.Writer) bool {
-	f, ok := w.(interface{ Stat() (fs.FileInfo, error) })
-	if !ok {
-		return false
-	}
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&fs.ModeNamedPipe != 0
 }
 
 // options holds the parsed command line options.
@@ -306,7 +300,6 @@ func parseErrMode(value string) (errMode, error) {
 type output struct {
 	w      io.Writer
 	label  string
-	pipe   bool
 	failed bool
 }
 

@@ -584,14 +584,14 @@
 ### tee
 
 * Implements `-p` and `--output-error` with their four modes, telling a
-  pipe from a regular output by the file type the runtime reports, so
-  broken pipes are noticed only when a write fails, not polled ahead as GNU
-  does: the file of a process substitution may receive the pipe buffer's
-  worth of extra data before the broken pipe is seen.
-* A broken standard output is fatal rather than ignorable, in every mode,
-  since Go raises SIGPIPE for it instead of reporting the error; only the
-  `nopipe` modes are honored for the other outputs, and the default mode
-  leaves with the status 1 where GNU dies of the signal.
+  broken pipe from other output errors when a write fails rather than
+  polling ahead as GNU does: the file of a process substitution may
+  receive the pipe buffer's worth of extra data before the broken pipe
+  is seen.
+* In standalone Unix binaries, a broken standard output is fatal rather
+  than ignorable, in every mode, since Go raises SIGPIPE for fd 1 instead
+  of reporting the error; for in-process pipes and other outputs, the
+  `nopipe` modes are honored and the default mode returns exit status 141.
 * `-i` is accepted and does nothing, signals never reaching the in-process
   runtime, and the mode of `--output-error` must be given whole, without
   the unambiguous abbreviations GNU accepts.
