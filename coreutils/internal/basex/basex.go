@@ -38,22 +38,26 @@ const chunkSize = 1024 * 3 * 10
 
 // Base32 is the codec used by the base32 utility.
 var Base32 = Codec{
-	Name:     "base32",
-	enc:      base32.StdEncoding,
-	dec:      base32.StdEncoding,
-	alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
-	block:    5,
-	group:    8,
+	Name:        "base32",
+	enc:         base32.StdEncoding,
+	dec:         base32.StdEncoding,
+	alphabet:    "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+	block:       5,
+	group:       8,
+	charBits:    5,
+	shortGroups: false,
 }
 
 // Base64 is the codec used by the base64 utility.
 var Base64 = Codec{
-	Name:     "base64",
-	enc:      base64.StdEncoding,
-	dec:      base64.StdEncoding,
-	alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
-	block:    3,
-	group:    4,
+	Name:        "base64",
+	enc:         base64.StdEncoding,
+	dec:         base64.StdEncoding,
+	alphabet:    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
+	block:       3,
+	group:       4,
+	charBits:    6,
+	shortGroups: true,
 }
 
 // Codec encodes and decodes like the base32 and base64 utilities do.
@@ -65,6 +69,13 @@ type Codec struct {
 	alphabet string
 	block    int
 	group    int
+
+	// charBits is how many bits each character carries.
+	charBits int
+
+	// shortGroups reports whether a padded group shorter than group is
+	// decoded before failing, as GNU base64 does and base32 doesn't.
+	shortGroups bool
 }
 
 // encoding is the API shared by the base32 and base64 encodings of the
@@ -192,18 +203,11 @@ func (c *Codec) Decode(ctx context.Context, w io.Writer, r io.Reader, ignoreGarb
 		}
 		n, err := r.Read(src)
 		for _, b := range src[:n] {
-			switch {
-			case b == '\n':
-			case valid[b]:
+			if b == '\n' {
+				continue
+			}
+			if valid[b] || !ignoreGarbage {
 				pending = append(pending, b)
-			case ignoreGarbage:
-			default:
-				// GNU writes whatever was decoded before the garbage, so
-				// the pending groups are flushed before failing.
-				if _, derr := c.decodeGroups(w, pending, dst); derr != nil {
-					return derr
-				}
-				return ErrInvalidInput
 			}
 		}
 
@@ -234,7 +238,10 @@ func (c *Codec) decodeGroups(w io.Writer, src, dst []byte) ([]byte, error) {
 			}
 		}
 		if err := c.decode(w, src[:n], dst); err != nil {
-			return src, err
+			if errors.Is(err, ErrInvalidInput) {
+				err = c.decodePartial(w, src[:n], dst)
+			}
+			return src[n:], err
 		}
 		src = src[n:]
 	}
@@ -250,7 +257,62 @@ func (c *Codec) decodeLast(w io.Writer, pending, dst []byte) error {
 	if pending[len(pending)-1] != padChar {
 		pending = append(pending, bytes.Repeat([]byte{padChar}, c.group-len(pending))...)
 	}
-	return c.decode(w, pending, dst)
+	return c.decodePartial(w, pending, dst)
+}
+
+// decodePartial decodes src group by group, writing the bytes it can complete
+// before returning ErrInvalidInput, as GNU does.
+func (c *Codec) decodePartial(w io.Writer, src, dst []byte) error {
+	for len(src) > 0 {
+		n := min(c.group, len(src))
+		got, ok := c.decodeGroup(src[:n], dst)
+		if got > 0 {
+			if _, err := w.Write(dst[:got]); err != nil {
+				return err
+			}
+		}
+		if !ok {
+			return ErrInvalidInput
+		}
+		src = src[n:]
+	}
+	return nil
+}
+
+// decodeGroup decodes one group from src, returning the bytes it could
+// complete and whether the group was valid.
+func (c *Codec) decodeGroup(src, dst []byte) (int, bool) {
+	if len(src) < c.group && !c.shortGroups {
+		return 0, false
+	}
+	var acc, bits uint32
+	n := 0
+	for i, b := range src {
+		if b == padChar {
+			if len(src) != c.group || i < 2 || int(bits) >= c.charBits || acc != 0 {
+				return n, false
+			}
+			for _, rest := range src[i:] {
+				if rest != padChar {
+					return n, false
+				}
+			}
+			return n, true
+		}
+		v := strings.IndexByte(c.alphabet, b)
+		if v < 0 {
+			return n, false
+		}
+		acc = acc<<c.charBits | uint32(v)
+		bits += uint32(c.charBits)
+		if bits >= 8 {
+			bits -= 8
+			dst[n] = byte(acc >> bits)
+			n++
+			acc &= 1<<bits - 1
+		}
+	}
+	return n, len(src) == c.group && bits == 0
 }
 
 // decode decodes a whole number of groups from src, writing them to w.
