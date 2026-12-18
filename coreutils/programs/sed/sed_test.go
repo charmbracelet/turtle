@@ -1073,25 +1073,26 @@ func TestRunAddressLimits(t *testing.T) {
 			WantExit: 2,
 		},
 		// Valid boundaries: the GNU extensions letting a, i, r and = take
-		// a range. The text and files go out at the ends of the range.
+		// a range. The text runs on every selected line, while c writes
+		// once at the end of the range.
 		{
-			Name:  "a 2addr a command appends after the range",
+			Name:  "a 2addr a command runs on every line of the range",
 			Stdin: strings.NewReader("a\nb\nc\n"),
 			Args:  []string{`1,2a\text`},
-			Want:  "a\nb\ntext\nc\n",
+			Want:  "a\ntext\nb\ntext\nc\n",
 		},
 		{
-			Name:  "a 2addr i command inserts before the range",
+			Name:  "a 2addr i command runs on every line of the range",
 			Stdin: strings.NewReader("a\nb\nc\n"),
 			Args:  []string{`1,2i\text`},
-			Want:  "text\na\nb\nc\n",
+			Want:  "text\na\ntext\nb\nc\n",
 		},
 		{
-			Name:  "a 2addr r command appends after the range",
+			Name:  "a 2addr r command runs on every line of the range",
 			FS:    stringsFS(map[string]string{"r.txt": "FILE\n"}),
 			Stdin: strings.NewReader("a\nb\nc\n"),
 			Args:  []string{"1,2r r.txt"},
-			Want:  "a\nb\nFILE\nc\n",
+			Want:  "a\nFILE\nb\nFILE\nc\n",
 		},
 		{
 			Name:  "a 2addr = command prints each line number",

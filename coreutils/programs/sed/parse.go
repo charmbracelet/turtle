@@ -37,13 +37,12 @@ type command struct {
 	neg    bool
 	verb   byte
 
-	// inRange holds the state of a two-address range, rangeStart and
-	// rangeEnd tell whether the current cycle opens or closes it, and
-	// endLine holds the closing line of a +N or ~N second address.
-	inRange    bool
-	rangeStart bool
-	rangeEnd   bool
-	endLine    int
+	// inRange holds the state of a two-address range, rangeEnd tells
+	// whether the current cycle closes it, and endLine holds the closing
+	// line of a +N or ~N second address.
+	inRange  bool
+	rangeEnd bool
+	endLine  int
 
 	label string
 	jump  int // resolved target of a b, t or T command
