@@ -94,6 +94,58 @@ func TestRunDefaults(t *testing.T) {
 	testutil.Run(t, New, tests)
 }
 
+func TestRunLeadingBlanks(t *testing.T) {
+	tests := []testutil.Case{
+		{
+			Name:  "whole lines ignore leading blanks",
+			Stdin: strings.NewReader("  b\n a\n"),
+			Args:  []string{"-b"},
+			Want:  " a\n  b\n",
+		},
+		{
+			Name:  "tabs are blanks too",
+			Stdin: strings.NewReader("\tb\na\n"),
+			Args:  []string{"-b"},
+			Want:  "a\n\tb\n",
+		},
+		{
+			Name:  "the fallback keeps the leading blanks",
+			Stdin: strings.NewReader(" b\nb\n"),
+			Args:  []string{"-b"},
+			Want:  " b\nb\n",
+		},
+		{
+			Name:  "equal keys after stripping are unique",
+			Stdin: strings.NewReader(" b\n a\nb\n"),
+			Args:  []string{"-b", "-u"},
+			Want:  " a\n b\n",
+		},
+		{
+			Name:  "a sorted input passes the check",
+			Stdin: strings.NewReader("a\n b\n"),
+			Args:  []string{"-b", "-c"},
+		},
+		{
+			Name:     "a disordered input fails the check",
+			Stdin:    strings.NewReader(" b\na\n"),
+			Args:     []string{"-b", "-c"},
+			WantErr:  "sort: -:2: disorder: a\n",
+			WantExit: 1,
+		},
+		{
+			Name: "leading blanks are stripped when merging",
+			FS: fsx.MemoryFS{
+				"one.txt": {Data: []byte(" b\n")},
+				"two.txt": {Data: []byte(" a\n")},
+			},
+			Args: []string{"-b", "-m", "one.txt", "two.txt"},
+			Want: " a\n b\n",
+		},
+	}
+
+	testutil.Run(t, New, tests)
+}
+
 func TestRunFiles(t *testing.T) {
 	tests := []testutil.Case{
 		{
@@ -606,6 +658,43 @@ func TestRunKeys(t *testing.T) {
 			Stdin: strings.NewReader("b\na\n"),
 			Args:  []string{"-k", "2,1"},
 			Want:  "a\nb\n",
+		},
+	}
+
+	testutil.Run(t, New, tests)
+}
+
+func TestRunKeyModifiers(t *testing.T) {
+	tests := []testutil.Case{
+		{
+			Name:  "b suppresses the global numeric ordering",
+			Stdin: strings.NewReader(" 10\n2\n"),
+			Args:  []string{"-n", "-k", "1b"},
+			Want:  " 10\n2\n",
+		},
+		{
+			Name:  "b suppresses the global reverse ordering",
+			Stdin: strings.NewReader(" b\na\n"),
+			Args:  []string{"-r", "-k", "1b"},
+			Want:  "a\n b\n",
+		},
+		{
+			Name:  "b suppresses the global case folding",
+			Stdin: strings.NewReader("a\nB\n"),
+			Args:  []string{"-f", "-k", "1b"},
+			Want:  "B\na\n",
+		},
+		{
+			Name:  "global b is not applied to a key with modifiers",
+			Stdin: strings.NewReader(" b\na\n"),
+			Args:  []string{"-b", "-k", "1d"},
+			Want:  " b\na\n",
+		},
+		{
+			Name:  "global b is applied to a key without modifiers",
+			Stdin: strings.NewReader(" b\na\n"),
+			Args:  []string{"-b", "-k", "1"},
+			Want:  "a\n b\n",
 		},
 	}
 

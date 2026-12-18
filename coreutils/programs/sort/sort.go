@@ -352,8 +352,8 @@ func (opts options) delimiter() byte {
 }
 
 // parseFlags parses the command line options. Option parsing stops at the
-// first operand or at "--". Once parsed, key fields without attached ordering
-// modifiers inherit the global ordering options.
+// first operand or at "--". Once parsed, keys without modifiers inherit the
+// global ordering options and global leading blank handling.
 func parseFlags(args []string) (options, []string, error) {
 	opts := options{sep: -1}
 	operands, err := optSet.Parse(args, func(opt rune, value string) error {
@@ -437,9 +437,9 @@ func parseFlags(args []string) (options, []string, error) {
 		k := &opts.keys[i]
 		if !k.hasOrder {
 			k.order = opts.global
+			k.start.blank = k.start.blank || opts.leadingBlanks
+			k.end.blank = k.end.blank || opts.leadingBlanks
 		}
-		k.start.blank = k.start.blank || opts.leadingBlanks
-		k.end.blank = k.end.blank || opts.leadingBlanks
 	}
 	return opts, operands, nil
 }
