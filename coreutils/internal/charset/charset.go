@@ -3,6 +3,7 @@
 package charset
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -143,7 +144,7 @@ func parseBracket(s string) (elem Elem, size int, ok bool, err error) {
 		for digits < len(after) && isDigit(after[digits]) {
 			digits++
 		}
-		if after[digits:] == "]" {
+		if strings.HasPrefix(after[digits:], "]") {
 			count, err := repeatCount(after[:digits])
 			if err != nil {
 				return Elem{}, 0, false, err
@@ -311,12 +312,46 @@ func (e Elem) Expand(fillLen int) ([]Member, error) {
 // without a count so the result has fillLen characters. A negative fillLen
 // rejects them.
 func Expand(elems []Elem, fillLen int) ([]Member, error) {
-	var members []Member
-	for _, e := range elems {
-		expanded, err := e.Expand(fillLen - len(members))
+	expandedElems := make([][]Member, len(elems))
+	fills := 0
+	others := 0
+	var fillChar rune
+	for i, e := range elems {
+		if e.Kind == Repeat && e.Repeat < 0 {
+			if fills == 0 {
+				fillChar = e.Char
+			}
+			fills++
+			continue
+		}
+		expanded, err := e.Expand(-1)
 		if err != nil {
 			return nil, err
 		}
+		expandedElems[i] = expanded
+		others += len(expanded)
+	}
+	if fills > 0 && fillLen < 0 {
+		return nil, fmt.Errorf("repetition of %q without a count", string(fillChar))
+	}
+	if fills > 1 {
+		return nil, errors.New("only one [c*] repeat construct may appear in string2")
+	}
+	if fills == 1 {
+		fill := max(0, fillLen-others)
+		for i, e := range elems {
+			if e.Kind == Repeat && e.Repeat < 0 {
+				e.Repeat = fill
+				expanded, err := e.Expand(-1)
+				if err != nil {
+					return nil, err
+				}
+				expandedElems[i] = expanded
+			}
+		}
+	}
+	var members []Member
+	for _, expanded := range expandedElems {
 		members = append(members, expanded...)
 	}
 	return members, nil

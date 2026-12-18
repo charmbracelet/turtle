@@ -50,6 +50,24 @@ func TestRunTranslate(t *testing.T) {
 			Want:  "HELLO",
 		},
 		{
+			Name:  "a repetition followed by characters",
+			Stdin: strings.NewReader("abc"),
+			Args:  []string{"abc", "[x*]yW"},
+			Want:  "xyW",
+		},
+		{
+			Name:  "a counted repetition followed by characters",
+			Stdin: strings.NewReader("abc"),
+			Args:  []string{"abc", "[x*2]y"},
+			Want:  "xxy",
+		},
+		{
+			Name:  "a fill repetition before trailing elements",
+			Stdin: strings.NewReader("abc"),
+			Args:  []string{"abc", "W[x*]"},
+			Want:  "Wxx",
+		},
+		{
 			Name:  "an octal range",
 			Stdin: strings.NewReader("ABCDE"),
 			Args:  []string{`\101-\105`, "abcde"},
@@ -473,6 +491,12 @@ func TestRunErrors(t *testing.T) {
 			Name:     "an equivalence class in string2",
 			Args:     []string{"a", "[=e=]"},
 			WantErr:  "tr: equivalence classes in string2 are only valid with -d and -s\nTry 'tr --help' for more information.\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "duplicate fill repetitions",
+			Args:     []string{"abc", "[x*]W[y*]"},
+			WantErr:  "tr: only one [c*] repeat construct may appear in string2\nTry 'tr --help' for more information.\n",
 			WantExit: 1,
 		},
 		{

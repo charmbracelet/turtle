@@ -141,6 +141,14 @@ func TestParse(t *testing.T) {
 			want:  []Elem{{Kind: Repeat, Char: '\n', Repeat: -1}},
 		},
 		{
+			name:  "a repetition followed by characters",
+			input: "[a*3]x",
+			want: []Elem{
+				{Kind: Repeat, Char: 'a', Repeat: 3},
+				{Kind: Char, Char: 'x'},
+			},
+		},
+		{
 			name:  "an unclosed repetition is ordinary",
 			input: "[a*",
 			want: []Elem{
@@ -270,6 +278,44 @@ func TestExpand(t *testing.T) {
 		}
 		if chars(got) != "x\n\n\n" {
 			t.Errorf("Expand() = %q, want %q", chars(got), "x\n\n\n")
+		}
+	})
+
+	t.Run("a fill repetition leaves room for trailing elements", func(t *testing.T) {
+		elems, err := Parse(`[x*]yW`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := Expand(elems, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if chars(got) != "xyW" {
+			t.Errorf("Expand() = %q, want %q", chars(got), "xyW")
+		}
+	})
+
+	t.Run("a fill repetition stops at zero", func(t *testing.T) {
+		elems, err := Parse(`y[x*]`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := Expand(elems, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if chars(got) != "y" {
+			t.Errorf("Expand() = %q, want %q", chars(got), "y")
+		}
+	})
+
+	t.Run("a duplicate fill repetition is rejected", func(t *testing.T) {
+		elems, err := Parse(`[x*]W[y*]`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Expand(elems, 3); err == nil {
+			t.Error("Expand() error = nil, want an error")
 		}
 	})
 

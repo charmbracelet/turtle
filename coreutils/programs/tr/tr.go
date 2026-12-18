@@ -416,19 +416,20 @@ func expandPair(elems1, elems2 []charset.Elem, conversions map[int]bool, complem
 	if complement {
 		members1 = complementOf(plain)
 	}
-	var members2 []charset.Member
+	var elems []charset.Elem
 	for i, e := range elems2 {
-		var expanded []charset.Member
 		if lower, ok := conversions[i]; ok {
 			_, to := charset.CasePairs(lower)
-			expanded = members(to)
-		} else {
-			var err error
-			if expanded, err = e.Expand(len(members1) - len(members2)); err != nil {
-				return nil, nil, nil, err
+			for _, r := range to {
+				elems = append(elems, charset.Elem{Kind: charset.Char, Char: r})
 			}
+			continue
 		}
-		members2 = append(members2, expanded...)
+		elems = append(elems, e)
+	}
+	members2, err := charset.Expand(elems, len(members1))
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	if len(members2) == 0 && len(members1) > 0 {
 		return nil, nil, nil, errors.New("when translating, string2 must be non-empty")
