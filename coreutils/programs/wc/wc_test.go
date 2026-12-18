@@ -22,7 +22,7 @@ import (
 //	empty.txt:   ""                        (0 lines, 0 words, 0 bytes, 0 longest)
 //	spaces.txt:  "   \t\n"                 (1 line, 0 words, 5 bytes, 8 longest)
 //	utf8.txt:    "héllo wörld\n"           (1 line, 2 words, 14 bytes, 12 chars, 9 longest)
-//	invalid.txt: "\xffa\xfe é\n"           (1 line, 2 words, 7 bytes, 6 chars, 2 longest)
+//	invalid.txt: "\xffa\xfe é\n"           (1 line, 2 words, 7 bytes, 4 chars, 2 longest)
 //	"-l":        "x\n"                     (1 line, 1 word, 2 bytes, 1 longest)
 //	sub/inner.txt: "inner\n"               (1 line, 1 word, 6 bytes, 5 longest)
 func testFS() fsx.MemoryFS {
@@ -269,10 +269,10 @@ func TestRunChars(t *testing.T) {
 			Want: "1 12 utf8.txt\n",
 		},
 		{
-			Name: "invalid bytes count as one character each",
+			Name: "invalid bytes are ignored",
 			FS:   testFS(),
 			Args: []string{"-m", "invalid.txt"},
-			Want: "6 invalid.txt\n",
+			Want: "4 invalid.txt\n",
 		},
 		{
 			Name: "invalid bytes are counted in bytes mode",
@@ -284,7 +284,7 @@ func TestRunChars(t *testing.T) {
 			Name: "words are also counted in characters mode",
 			FS:   testFS(),
 			Args: []string{"-mw", "invalid.txt"},
-			Want: "2 6 invalid.txt\n",
+			Want: "2 4 invalid.txt\n",
 		},
 		{
 			Name:  "characters from the standard input",
@@ -296,7 +296,7 @@ func TestRunChars(t *testing.T) {
 			Name:  "characters split across reads are counted once",
 			Stdin: iotest.OneByteReader(strings.NewReader("héllo 日本\xff\xe6\n")),
 			Args:  []string{"-mwl"},
-			Want:  "1 2 11\n",
+			Want:  "1 2 9\n",
 		},
 		{
 			Name:  "four byte characters split at every position",
@@ -305,16 +305,16 @@ func TestRunChars(t *testing.T) {
 			Want:  "10 22\n",
 		},
 		{
-			Name:  "a truncated character at the end counts each byte",
+			Name:  "a truncated character at the end is ignored",
 			Stdin: iotest.OneByteReader(strings.NewReader("a\xf0\x9f")),
 			Args:  []string{"-m"},
-			Want:  "3\n",
+			Want:  "1\n",
 		},
 		{
-			Name:  "an invalid second byte isn't carried",
+			Name:  "an invalid second byte is ignored",
 			Stdin: iotest.OneByteReader(strings.NewReader("\xf4\x90")),
 			Args:  []string{"-m"},
-			Want:  "2\n",
+			Want:  "0\n",
 		},
 		{
 			Name:  "data returned with EOF",
