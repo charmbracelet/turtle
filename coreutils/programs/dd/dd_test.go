@@ -979,6 +979,28 @@ func TestRunSkipError(t *testing.T) {
 			WantErr: "dd: 'in.txt': cannot skip to specified offset\n" +
 				"0+0 records in\n0+0 records out\n",
 		},
+		{
+			Name:    "skipping exactly to the end of a seekable file does not warn",
+			Args:    []string{"if=in.txt", "ibs=2", "skip=3"},
+			Files:   map[string]string{"in.txt": "abcdef"},
+			WantErr: "0+0 records in\n0+0 records out\n",
+		},
+		{
+			Name:  "skipping past the end of a seekable file keeps notrunc output",
+			Args:  []string{"if=in.txt", "of=out.txt", "ibs=2", "skip=3", "conv=notrunc"},
+			Files: map[string]string{"in.txt": "abc", "out.txt": "keep"},
+			WantFiles: map[string]string{
+				"out.txt": "keep",
+			},
+			WantErr: "dd: 'in.txt': cannot skip to specified offset\n" +
+				"0+0 records in\n0+0 records out\n",
+		},
+		{
+			Name:    "status none suppresses the skip past end warning",
+			Args:    []string{"if=in.txt", "ibs=2", "skip=3", "status=none"},
+			Files:   map[string]string{"in.txt": "abc"},
+			WantErr: "",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.Name, func(t *testing.T) {
