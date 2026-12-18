@@ -751,6 +751,26 @@ func TestRunContext(t *testing.T) {
 	}
 }
 
+func TestRunOldStyleContext(t *testing.T) {
+	input := "one\ntwo\nthree\nfour\nfive\n"
+	files := fsx.MemoryFS{"nums": {Data: []byte(input)}}
+	tests := []runTestArgs{
+		{name: "digits after an option", args: []string{"-n2", "three"}, stdin: bytes.NewBufferString(input), want: "1-one\n2-two\n3:three\n4-four\n5-five\n"},
+		{name: "digits before an option", args: []string{"-2n", "three"}, stdin: bytes.NewBufferString(input), want: "1-one\n2-two\n3:three\n4-four\n5-five\n"},
+		{name: "digits before another context option", args: []string{"-n2A1", "three"}, stdin: bytes.NewBufferString(input), want: "1-one\n2-two\n3:three\n4-four\n"},
+		{name: "digits after a context option", args: []string{"-2nA1", "three"}, stdin: bytes.NewBufferString(input), want: "1-one\n2-two\n3:three\n4-four\n"},
+		{name: "digits after the operands", args: []string{"three", "nums", "-2n"}, files: files, want: "1-one\n2-two\n3:three\n4-four\n5-five\n"},
+		{name: "leading zero", args: []string{"-n02", "three"}, stdin: bytes.NewBufferString(input), want: "1-one\n2-two\n3:three\n4-four\n5-five\n"},
+		{name: "overflow is refused", args: []string{"-999999999999999999999999", "three"}, wantErr: "grep: invalid context length argument '999999999999999999999999'\nTry 'grep --help' for more information.\n", wantCode: 2},
+		{name: "a valued option keeps its digits", args: []string{"-A1n2", "three"}, wantErr: "grep: invalid context length argument '1n2'\nTry 'grep --help' for more information.\n", wantCode: 2},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			runTest(t, test)
+		})
+	}
+}
+
 func TestRunBinary(t *testing.T) {
 	tests := []runTestArgs{
 		{
