@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -325,6 +326,69 @@ func TestRunChars(t *testing.T) {
 	}
 
 	testutil.Run(t, New, tests)
+}
+
+func TestCompleteRunes(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want int
+	}{
+		{name: "empty", in: "", want: 0},
+		{name: "ascii", in: "hello", want: 5},
+		{name: "two byte character", in: "é", want: 2},
+		{name: "two byte character cut", in: "\xc3", want: 0},
+		{name: "three byte character cut after one byte", in: "\xe2", want: 0},
+		{name: "three byte character cut after two bytes", in: "\xe2\x82", want: 0},
+		{name: "three byte character", in: "€", want: 3},
+		{name: "four byte character cut after one byte", in: "\xf0", want: 0},
+		{name: "four byte character cut after two bytes", in: "\xf0\x9f", want: 0},
+		{name: "four byte character cut after three bytes", in: "\xf0\x9f\x98", want: 0},
+		{name: "four byte character", in: "😀", want: 4},
+		{name: "incomplete character before ascii", in: "\xe2\x82a", want: 3},
+		{name: "ascii before incomplete character", in: "ok\xf0\x9f\x98", want: 2},
+		{name: "invalid lead byte", in: "\xff", want: 1},
+		{name: "invalid second byte", in: "\xf4\x90", want: 2},
+		{name: "lone continuation byte", in: "\x80", want: 1},
+		{name: "complete character before continuation", in: "\xc3\xa9\x80", want: 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := completeRunes([]byte(tt.in)); got != tt.want {
+				t.Errorf("completeRunes(%q) = %d, want %d", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunCharsAtBufferBoundary(t *testing.T) {
+	const bufSize = 128 * 1024
+	tests := []struct {
+		name      string
+		prefix    int
+		tail      string
+		wantChars int
+		wantBytes int
+	}{
+		{name: "two byte character cut", prefix: bufSize - 1, tail: "é", wantChars: bufSize, wantBytes: bufSize + 1},
+		{name: "three byte character cut after two bytes", prefix: bufSize - 2, tail: "€", wantChars: bufSize - 1, wantBytes: bufSize + 1},
+		{name: "four byte character cut after three bytes", prefix: bufSize - 3, tail: "😀", wantChars: bufSize - 2, wantBytes: bufSize + 1},
+		{name: "four byte character cut after one byte", prefix: bufSize - 1, tail: "😀", wantChars: bufSize, wantBytes: bufSize + 3},
+		{name: "invalid byte at the buffer edge", prefix: bufSize - 1, tail: "\xff", wantChars: bufSize - 1, wantBytes: bufSize},
+		{name: "truncated character at the end", prefix: bufSize - 1, tail: "\xf0\x9f", wantChars: bufSize - 1, wantBytes: bufSize + 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdin := strings.Repeat("a", tt.prefix) + tt.tail
+			want := strconv.Itoa(tt.wantChars) + " " + strconv.Itoa(tt.wantBytes) + "\n"
+			testutil.Once(t, New, testutil.Case{
+				Name:  tt.name,
+				Stdin: strings.NewReader(stdin),
+				Args:  []string{"-mc"},
+				Want:  want,
+			})
+		})
+	}
 }
 
 func TestRunLongOptions(t *testing.T) {
