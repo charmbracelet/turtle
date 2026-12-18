@@ -513,6 +513,26 @@ func TestRunFiles(t *testing.T) {
 			WantErr: "0+1 records in\n0+1 records out\n",
 		},
 		{
+			Name:  "iflag append does not append the output",
+			Stdin: strings.NewReader("XY"),
+			Args:  []string{"of=out.txt", "iflag=append", "conv=notrunc"},
+			Files: map[string]string{"out.txt": "0123456789"},
+			WantFiles: map[string]string{
+				"out.txt": "XY23456789",
+			},
+			WantErr: "0+1 records in\n0+1 records out\n",
+		},
+		{
+			Name:  "oflag append appends the output",
+			Stdin: strings.NewReader("XY"),
+			Args:  []string{"of=out.txt", "oflag=append", "conv=notrunc"},
+			Files: map[string]string{"out.txt": "0123456789"},
+			WantFiles: map[string]string{
+				"out.txt": "0123456789XY",
+			},
+			WantErr: "0+1 records in\n0+1 records out\n",
+		},
+		{
 			Name:  "repeated conv operands accumulate",
 			Stdin: strings.NewReader("AB"),
 			Args:  []string{"of=out.txt", "conv=notrunc", "conv=fsync"},

@@ -238,7 +238,7 @@ func (p *Prog) openOutput(e *engine) error {
 	if op.conv.has(convExcl) {
 		flag |= os.O_EXCL
 	}
-	if op.iflags.has(flagAppend) || op.oflags.has(flagAppend) {
+	if op.oflags.has(flagAppend) {
 		flag |= os.O_APPEND
 	}
 	if !op.conv.has(convNotrunc) && !keep {
