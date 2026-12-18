@@ -349,9 +349,7 @@ func parseKeyPos(s string, start bool) (keyPos, bool) {
 		default:
 			return keyPos{}, false
 		}
-		if s[i] != 'b' {
-			pos.hasOrd = true
-		}
+		pos.hasOrd = true
 	}
 	return pos, true
 }

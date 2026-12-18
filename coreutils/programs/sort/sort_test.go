@@ -664,6 +664,43 @@ func TestRunKeys(t *testing.T) {
 	testutil.Run(t, New, tests)
 }
 
+func TestRunKeyModifiers(t *testing.T) {
+	tests := []testutil.Case{
+		{
+			Name:  "b suppresses the global numeric ordering",
+			Stdin: strings.NewReader(" 10\n2\n"),
+			Args:  []string{"-n", "-k", "1b"},
+			Want:  " 10\n2\n",
+		},
+		{
+			Name:  "b suppresses the global reverse ordering",
+			Stdin: strings.NewReader(" b\na\n"),
+			Args:  []string{"-r", "-k", "1b"},
+			Want:  "a\n b\n",
+		},
+		{
+			Name:  "b suppresses the global case folding",
+			Stdin: strings.NewReader("a\nB\n"),
+			Args:  []string{"-f", "-k", "1b"},
+			Want:  "B\na\n",
+		},
+		{
+			Name:  "global b is not applied to a key with modifiers",
+			Stdin: strings.NewReader(" b\na\n"),
+			Args:  []string{"-b", "-k", "1d"},
+			Want:  " b\na\n",
+		},
+		{
+			Name:  "global b is applied to a key without modifiers",
+			Stdin: strings.NewReader(" b\na\n"),
+			Args:  []string{"-b", "-k", "1"},
+			Want:  "a\n b\n",
+		},
+	}
+
+	testutil.Run(t, New, tests)
+}
+
 func TestRunUnique(t *testing.T) {
 	tests := []testutil.Case{
 		{
