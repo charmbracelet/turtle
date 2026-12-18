@@ -1,15 +1,18 @@
 package dd
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 
 	"charm.land/turtle/coreutils"
-	"charm.land/turtle/coreutils/internal/sizeparse"
 	"charm.land/turtle/coreutils/internal/stdopts"
 )
+
+// errNumberTooLarge marks a size or count that overflows an int64.
+var errNumberTooLarge = errors.New("number too large")
 
 // options holds the operands of one dd invocation, as parsed.
 type options struct {
@@ -159,10 +162,21 @@ func parseStatus(val string) (statusLevel, error) {
 	return level, nil
 }
 
+// numberError reports a parsed size or count that failed with err.
+func numberError(val string, err error) error {
+	if errors.Is(err, errNumberTooLarge) {
+		return fmt.Errorf("invalid number '%s': %v", val, err)
+	}
+	return fmt.Errorf("invalid number '%s'", val)
+}
+
 // setSize parses the value of a block size operand.
 func (op *options) setSize(rt *coreutils.Runtime, name, val string) error {
 	n, _, err := parseExpr(rt, val)
-	if err != nil || n == 0 || n > maxBlock {
+	if err != nil {
+		return numberError(val, err)
+	}
+	if n == 0 || n > maxBlock {
 		return fmt.Errorf("invalid number '%s'", val)
 	}
 	switch name {
@@ -183,7 +197,7 @@ func (op *options) setSize(rt *coreutils.Runtime, name, val string) error {
 func parseCount(rt *coreutils.Runtime, val string) (int64, bool, error) {
 	n, inBytes, err := parseExpr(rt, val)
 	if err != nil {
-		return 0, false, fmt.Errorf("invalid number '%s'", val)
+		return 0, false, numberError(val, err)
 	}
 	return n, inBytes, nil
 }
@@ -252,19 +266,65 @@ func (op *options) finalize() error {
 // multiple reports whether more than one bit of the set is on.
 func multiple(set convSet) bool { return set&(set-1) != 0 }
 
-// multiplier returns the multiplier a size suffix stands for, as 'b' for
-// 512, 'k' for 1024, 'KB' for 1000 and 'KiB' for 1024 again. It also reports
-// whether the suffix holds a 'B', which makes skip=, seek= and count= count
-// bytes rather than blocks.
+// suffixPowers maps the suffix letters dd takes to their power of 1024.
+// GNU dd accepts only k and K in lower or upper case, and the larger binary
+// letters in upper case.
+var suffixPowers = map[byte]int{
+	'k': 1, 'K': 1, 'M': 2, 'G': 3, 'T': 4,
+	'P': 5, 'E': 6, 'Z': 7, 'Y': 8, 'R': 9, 'Q': 10,
+}
+
+// multiplier returns the multiplier a size suffix stands for, following
+// GNU dd's case rules: k and K are 1024, kB and KB are 1000, kiB and KiB
+// are 1024, and the larger binary letters are upper case only. It also
+// reports whether the suffix holds a 'B', which makes skip=, seek= and
+// count= count bytes rather than blocks.
 func multiplier(suffix string) (int64, bool, error) {
-	if suffix == "B" {
+	switch suffix {
+	case "":
+		return 1, false, nil
+	case "B":
 		return 1, true, nil
+	case "b":
+		return 512, false, nil
+	case "c":
+		return 1, false, nil
+	case "w":
+		return 2, false, nil
 	}
-	mult, err := sizeparse.Multiplier(suffix)
-	if err != nil {
-		return 0, false, err
+	s, inBytes := suffix, false
+	if strings.HasSuffix(s, "B") {
+		s, inBytes = s[:len(s)-1], true
+		switch s {
+		case "b":
+			return 512, true, nil
+		case "c":
+			return 1, true, nil
+		case "w":
+			return 2, true, nil
+		}
 	}
-	return mult, strings.ContainsRune(suffix, 'B'), nil
+	base := int64(1024)
+	if inBytes && strings.HasSuffix(s, "i") {
+		s = s[:len(s)-1]
+	} else if inBytes {
+		base = 1000
+	}
+	if len(s) != 1 {
+		return 0, false, fmt.Errorf("invalid suffix: '%s'", suffix)
+	}
+	power, ok := suffixPowers[s[0]]
+	if !ok {
+		return 0, false, fmt.Errorf("invalid suffix: '%s'", suffix)
+	}
+	mult := int64(1)
+	for range power {
+		if mult > math.MaxInt64/base {
+			return 0, false, errNumberTooLarge
+		}
+		mult *= base
+	}
+	return mult, inBytes, nil
 }
 
 // parseExpr parses a size or count: one or more decimal numbers, each with
@@ -287,10 +347,10 @@ func parseExpr(rt *coreutils.Runtime, s string) (int64, bool, error) {
 		}
 		inBytes = inBytes || b
 		if mult > 1 && n > math.MaxInt64/mult {
-			return 0, false, fmt.Errorf("number too large")
+			return 0, false, errNumberTooLarge
 		}
 		if total != 0 && n*mult > math.MaxInt64/total {
-			return 0, false, fmt.Errorf("number too large")
+			return 0, false, errNumberTooLarge
 		}
 		total *= n * mult
 		if !hasX {
@@ -312,7 +372,7 @@ func parsePart(s string) (n, mult int64, inBytes bool, err error) {
 	}
 	n, err = strconv.ParseInt(s[:len(s)-len(digits)], 10, 64)
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("invalid number")
+		return 0, 0, false, errNumberTooLarge
 	}
 	mult, inBytes, err = multiplier(digits)
 	if err != nil {
