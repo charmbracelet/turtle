@@ -26,6 +26,7 @@ import (
 //	invalid.txt: "\xffa\xfe é\n"           (1 line, 2 words, 7 bytes, 4 chars, 2 longest)
 //	"-l":        "x\n"                     (1 line, 1 word, 2 bytes, 1 longest)
 //	sub/inner.txt: "inner\n"               (1 line, 1 word, 6 bytes, 5 longest)
+//	dir:           a directory
 func testFS() fsx.MemoryFS {
 	return fsx.MemoryFS{
 		"file.txt":      {Data: []byte("hello world\nfoo bar\n")},
@@ -37,6 +38,7 @@ func testFS() fsx.MemoryFS {
 		"invalid.txt":   {Data: []byte{0xff, 'a', 0xfe, ' ', 0xc3, 0xa9, '\n'}},
 		"-l":            {Data: []byte("x\n")},
 		"sub/inner.txt": {Data: []byte("inner\n")},
+		"dir":           {Mode: fs.ModeDir},
 	}
 }
 
@@ -695,11 +697,59 @@ func TestRunErrors(t *testing.T) {
 			WantExit: 1,
 		},
 		{
-			Name:     "file read error",
-			Stdin:    strings.NewReader(""),
+			Name:     "directory operand writes zero counts before the error",
+			FS:       testFS(),
 			Args:     []string{"dir"},
-			FS:       fsx.MemoryFS{"dir": {Mode: fs.ModeDir}},
+			Want:     "0 0 0 dir\n",
 			WantErr:  "wc: dir: invalid argument\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "a directory doesn't stop the other files",
+			FS:       testFS(),
+			Args:     []string{"dir", "file.txt"},
+			Want:     "0 0 0 dir\n2 4 20 file.txt\n2 4 20 total\n",
+			WantErr:  "wc: dir: invalid argument\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "directory counts keep the selected fields",
+			FS:       testFS(),
+			Args:     []string{"-l", "dir"},
+			Want:     "0 dir\n",
+			WantErr:  "wc: dir: invalid argument\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "directory with total only writes the total",
+			FS:       testFS(),
+			Args:     []string{"--total=only", "dir"},
+			Want:     "0 0 0\n",
+			WantErr:  "wc: dir: invalid argument\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "directory with total always writes its row and the total",
+			FS:       testFS(),
+			Args:     []string{"--total=always", "dir"},
+			Want:     "0 0 0 dir\n0 0 0 total\n",
+			WantErr:  "wc: dir: invalid argument\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "directory with total never skips the total",
+			FS:       testFS(),
+			Args:     []string{"--total=never", "dir", "file.txt"},
+			Want:     "0 0 0 dir\n2 4 20 file.txt\n",
+			WantErr:  "wc: dir: invalid argument\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "missing file and directory both report and still total",
+			FS:       testFS(),
+			Args:     []string{"missing.txt", "dir", "file.txt"},
+			Want:     "0 0 0 dir\n2 4 20 file.txt\n2 4 20 total\n",
+			WantErr:  "wc: missing.txt: file does not exist\nwc: dir: invalid argument\n",
 			WantExit: 1,
 		},
 	}
