@@ -429,24 +429,34 @@ func fileTime(fi fs.FileInfo, which byte) time.Time {
 	return fi.ModTime()
 }
 
+// timeMatch checks a file time against the boundary of a time primary.
+type timeMatch struct {
+	reftime time.Time
+	window  time.Duration
+	op      byte // '>', '<' or '=' for the window ending at reftime+window
+}
+
+func (m timeMatch) match(t time.Time) bool {
+	switch m.op {
+	case '>':
+		return t.After(m.reftime)
+	case '<':
+		return t.Before(m.reftime)
+	default:
+		return t.After(m.reftime) && !t.After(m.reftime.Add(m.window))
+	}
+}
+
 // timeExpr is the -atime, -ctime, -mtime, -amin, -cmin and -mmin primary.
 type timeExpr struct {
-	n       num
-	which   byte  // 'a', 'c' or 'm'
-	seconds int64 // how many seconds a unit counts, a day or a minute
+	which byte // 'a', 'c' or 'm'
+	when  timeMatch
 }
 
 func (timeExpr) needsInfo() bool { return true }
 
 func (e timeExpr) eval(s *state, f file) bool {
-	base := s.now
-	if s.opts.daystart {
-		// Measure from the beginning of today rather than from now.
-		n := s.now.Local()
-		base = time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, n.Location())
-	}
-	age := base.Sub(s.timeOf(f.fi, e.which)).Seconds()
-	return e.n.match(int64(age / float64(e.seconds)))
+	return e.when.match(s.timeOf(f.fi, e.which))
 }
 
 // newerExpr is the -newer, -anewer, -cnewer and -newerXY primaries.
@@ -467,7 +477,7 @@ func (e newerExpr) eval(s *state, f file) bool {
 
 // usedExpr is the -used primary.
 type usedExpr struct {
-	n num
+	when timeMatch
 }
 
 func (usedExpr) needsInfo() bool { return true }
@@ -475,7 +485,10 @@ func (usedExpr) needsInfo() bool { return true }
 func (e usedExpr) eval(s *state, f file) bool {
 	atime := s.timeOf(f.fi, 'a')
 	ctime := s.timeOf(f.fi, 'c')
-	return e.n.match(int64(atime.Sub(ctime).Seconds() / 86400))
+	if atime.Before(ctime) {
+		return false
+	}
+	return e.when.match(time.Unix(0, 0).Add(ctime.Sub(atime)))
 }
 
 // accessExpr is the -readable, -writable and -executable primary, which is

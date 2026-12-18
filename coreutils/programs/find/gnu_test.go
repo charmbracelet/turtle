@@ -532,8 +532,8 @@ func TestRunSizeUnits(t *testing.T) {
 
 func TestRunMinutes(t *testing.T) {
 	files := fsx.MemoryFS{
-		"a": {ModTime: testNow.Add(-3 * time.Minute)},
-		"b": {ModTime: testNow.Add(-10 * time.Minute)},
+		"a": {ModTime: testNow.Add(-3*time.Minute + time.Second)},
+		"b": {ModTime: testNow.Add(-10*time.Minute + time.Second)},
 	}
 	tests := []struct {
 		name     string
@@ -569,17 +569,68 @@ func TestRunMinutes(t *testing.T) {
 	}
 }
 
+func TestRunTimeWindows(t *testing.T) {
+	files := fsx.MemoryFS{
+		"future":   {ModTime: testNow.Add(time.Hour)},
+		"older":    {ModTime: testNow.Add(-24*time.Hour - 2*time.Second)},
+		"at24h":    {ModTime: testNow.Add(-24 * time.Hour)},
+		"under24h": {ModTime: testNow.Add(-24*time.Hour + time.Second)},
+		"m30s":     {ModTime: testNow.Add(-30 * time.Second)},
+		"m61s":     {ModTime: testNow.Add(-61 * time.Second)},
+	}
+	tests := []struct {
+		name, path string
+		pred       []string
+		want       bool
+	}{
+		{"future is not zero days", "future", []string{"-mtime", "0"}, false},
+		{"future is less than one day", "future", []string{"-mtime", "-1"}, true},
+		{"future is less than zero days", "future", []string{"-mtime", "-0"}, true},
+		{"just under a day is zero days", "under24h", []string{"-mtime", "0"}, true},
+		{"exactly a day is one day", "at24h", []string{"-mtime", "1"}, true},
+		{"exactly a day is not zero days", "at24h", []string{"-mtime", "0"}, false},
+		{"just over a day is one day", "older", []string{"-mtime", "1"}, true},
+		{"just over a day is not less than one", "older", []string{"-mtime", "-1"}, false},
+		{"thirty seconds is one minute", "m30s", []string{"-mmin", "1"}, true},
+		{"thirty seconds is not zero minutes", "m30s", []string{"-mmin", "0"}, false},
+		{"sixty one seconds is two minutes", "m61s", []string{"-mmin", "2"}, true},
+		{"sixty one seconds is not one minute", "m61s", []string{"-mmin", "1"}, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			want := ""
+			if test.want {
+				want = test.path + "\n"
+			}
+			args := append([]string{test.path}, test.pred...)
+			runTest(t, args, files, nil, nil, want, "", 0)
+		})
+	}
+}
+
 func TestRunDaystart(t *testing.T) {
-	// The times are measured from the beginning of the day, at local
-	// midnight, which the test computes the same way.
 	midnight := testNow.Local()
 	midnight = time.Date(midnight.Year(), midnight.Month(), midnight.Day(), 0, 0, 0, 0, midnight.Location())
-	files := fsx.MemoryFS{"a": {ModTime: midnight.Add(-48 * time.Hour)}}
-	runTest(t, []string{"a", "-daystart", "-mtime", "2"}, files, nil, nil, "a\n", "", 0)
-	runTest(t, []string{"a", "-daystart", "-mtime", "+2"}, files, nil, nil, "", "", 0)
-	files["b"] = &fsx.MemoryFile{ModTime: midnight.Add(-96 * time.Hour)}
-	runTest(t, []string{"b", "-daystart", "-mtime", "4"}, files, nil, nil, "b\n", "", 0)
-	runTest(t, []string{"b", "-mtime", "+2"}, files, nil, nil, "b\n", "", 0)
+	files := fsx.MemoryFS{
+		"today":     {ModTime: midnight.Add(6 * time.Hour)},
+		"yesterday": {ModTime: midnight.Add(-6 * time.Hour)},
+		"before":    {ModTime: midnight.Add(-30 * time.Hour)},
+	}
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"today is day zero", []string{"today", "yesterday", "before", "-daystart", "-mtime", "0"}, "today\n"},
+		{"yesterday is day one", []string{"today", "yesterday", "before", "-daystart", "-mtime", "1"}, "yesterday\n"},
+		{"two days ago is day two", []string{"today", "yesterday", "before", "-daystart", "-mtime", "2"}, "before\n"},
+		{"an earlier test uses the default origin", []string{"yesterday", "-mtime", "0", "-daystart", "-mtime", "1"}, "yesterday\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			runTest(t, test.args, files, nil, nil, test.want, "", 0)
+		})
+	}
 }
 
 func TestRunNewerXY(t *testing.T) {
@@ -668,9 +719,11 @@ func TestRunNewerXY(t *testing.T) {
 
 func TestRunUsed(t *testing.T) {
 	// A memory file reports no change time, so both times fall back to the
-	// modification one, which the access time also starts as.
+	// modification one: an equal pair is one day, not zero.
 	files := fsx.MemoryFS{"a": {ModTime: testNow.Add(-48 * time.Hour)}}
-	runTest(t, []string{".", "-used", "0"}, files, nil, nil, ".\n./a\n", "", 0)
+	runTest(t, []string{".", "-used", "1"}, files, nil, nil, ".\n./a\n", "", 0)
+	runTest(t, []string{".", "-used", "0"}, files, nil, nil, "", "", 0)
+	runTest(t, []string{".", "-used", "-1"}, files, nil, nil, ".\n./a\n", "", 0)
 	runTest(t, []string{".", "-used", "+1"}, files, nil, nil, "", "", 0)
 }
 

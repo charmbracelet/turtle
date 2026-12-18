@@ -334,9 +334,8 @@ type options struct {
 	depth      bool
 	mount      bool
 	xdev       bool
-	maxDepth   int  // how many levels are descended; zero means all
-	minDepth   int  // from which level the files are acted on
-	daystart   bool // times are measured from the beginning of today
+	maxDepth   int // how many levels are descended; zero means all
+	minDepth   int // from which level the files are acted on
 	ignoreRace bool
 	files0From string
 }
