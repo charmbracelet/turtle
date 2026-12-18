@@ -53,6 +53,17 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		stdopts.TryHelp(p.Runtime, "sort")
 		return &coreutils.ExitError{Code: 2}
 	}
+	if opts.check != 0 && opts.hasOutput {
+		option := "-co"
+		if opts.check == 'C' {
+			option = "-Co"
+		}
+		stdopts.Errorf(p.Runtime, "sort", "options '%s' are incompatible", option)
+		return &coreutils.ExitError{Code: 2}
+	}
+	if opts.hasOutput && opts.output == "" {
+		return stdopts.UsageError(p.Runtime, "sort", errors.New("invalid zero-length file name"))
+	}
 
 	inputs := make([]input.Input, 0, len(operands))
 	for _, operand := range operands {
@@ -379,9 +390,6 @@ func parseFlags(args []string) (options, []string, error) {
 		case 'n':
 			opts.global.kind = numeric
 		case 'o':
-			if value == "" {
-				return errors.New("invalid zero-length file name")
-			}
 			opts.output = value
 			opts.hasOutput = true
 		case 'r':
