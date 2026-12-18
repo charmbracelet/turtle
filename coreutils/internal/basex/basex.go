@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base32"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -46,6 +47,7 @@ var Base32 = Codec{
 	group:       8,
 	charBits:    5,
 	shortGroups: false,
+	batchDecode: decode32Batch,
 }
 
 // Base64 is the codec used by the base64 utility.
@@ -76,6 +78,9 @@ type Codec struct {
 	// shortGroups reports whether a padded group shorter than group is
 	// decoded before failing, as GNU base64 does and base32 doesn't.
 	shortGroups bool
+
+	// batchDecode decodes whole unpadded groups when set.
+	batchDecode func(dst, src []byte) bool
 }
 
 // encoding is the API shared by the base32 and base64 encodings of the
@@ -202,12 +207,36 @@ func (c *Codec) Decode(ctx context.Context, w io.Writer, r io.Reader, ignoreGarb
 			return err
 		}
 		n, err := r.Read(src)
-		for _, b := range src[:n] {
-			if b == '\n' {
-				continue
+		if ignoreGarbage {
+			for _, b := range src[:n] {
+				if b != '\n' && valid[b] {
+					pending = append(pending, b)
+				}
 			}
-			if valid[b] || !ignoreGarbage {
-				pending = append(pending, b)
+		} else {
+			for chunk := src[:n]; len(chunk) > 0; {
+				run := chunk
+				if i := bytes.IndexByte(chunk, '\n'); i >= 0 {
+					run = chunk[:i]
+					chunk = chunk[i+1:]
+				} else {
+					chunk = nil
+				}
+				start := 0
+				for i, b := range run {
+					if !valid[b] {
+						pending = append(pending, run[start:i+1]...)
+						var derr error
+						if pending, derr = c.decodeGroups(w, pending, dst); derr != nil {
+							return derr
+						}
+						if derr = c.decodeLast(w, pending, dst); derr != nil {
+							return derr
+						}
+						return ErrInvalidInput
+					}
+				}
+				pending = append(pending, run...)
 			}
 		}
 
@@ -231,10 +260,12 @@ func (c *Codec) Decode(ctx context.Context, w io.Writer, r io.Reader, ignoreGarb
 // one group at a time and thus accepts it anywhere.
 func (c *Codec) decodeGroups(w io.Writer, src, dst []byte) ([]byte, error) {
 	for len(src) >= c.group {
-		n := c.group
-		if bytes.IndexByte(src[:c.group], padChar) < 0 {
-			for n+c.group <= len(src) && bytes.IndexByte(src[n:n+c.group], padChar) < 0 {
-				n += c.group
+		n := len(src) / c.group * c.group
+		if p := bytes.IndexByte(src, padChar); p >= 0 {
+			if g := p / c.group; g == 0 {
+				n = c.group
+			} else {
+				n = g * c.group
 			}
 		}
 		if err := c.decode(w, src[:n], dst); err != nil {
@@ -317,6 +348,13 @@ func (c *Codec) decodeGroup(src, dst []byte) (int, bool) {
 
 // decode decodes a whole number of groups from src, writing them to w.
 func (c *Codec) decode(w io.Writer, src, dst []byte) error {
+	if c.batchDecode != nil && len(src)%c.group == 0 && bytes.IndexByte(src, padChar) < 0 {
+		n := len(src) / c.group * c.block
+		if c.batchDecode(dst[:n], src) {
+			_, err := w.Write(dst[:n])
+			return err
+		}
+	}
 	n, err := c.dec.Decode(dst[:c.dec.DecodedLen(len(src))], src)
 	if err != nil {
 		return ErrInvalidInput
@@ -326,6 +364,54 @@ func (c *Codec) decode(w io.Writer, src, dst []byte) error {
 	}
 	_, err = w.Write(dst[:n])
 	return err
+}
+
+const (
+	byteHigh = 0x8080808080808080
+	byteOnes = 0x0101010101010101
+)
+
+// byteRange sets the high bit of each byte of x in [lo, hi].
+func byteRange(x uint64, lo, hi byte) uint64 {
+	ge := func(n byte) uint64 {
+		return ((x | byteHigh) - uint64(n)*byteOnes) & byteHigh
+	}
+	return ge(lo) &^ ge(hi+1)
+}
+
+// byteMask expands the high bits of m to full byte masks.
+func byteMask(m uint64) uint64 {
+	return (m >> 7) * 0xff
+}
+
+// decode32Batch decodes whole base32 groups without padding eight characters
+// at a time using 64-bit SWAR.
+func decode32Batch(dst, src []byte) bool {
+	if len(src) == 0 || len(src)%8 != 0 {
+		return false
+	}
+	for len(src) >= 8 {
+		w := binary.LittleEndian.Uint64(src)
+		if w&byteHigh != 0 {
+			return false
+		}
+		upper := byteRange(w, 'A', 'Z')
+		digit := byteRange(w, '2', '7')
+		if upper|digit != byteHigh {
+			return false
+		}
+		um, dm := byteMask(upper), byteMask(digit)
+		v := (w&um - (um & (uint64('A') * byteOnes))) | (w&dm - (dm & (24 * byteOnes)))
+		m0, m1, m2, m3 := byte(v), byte(v>>8), byte(v>>16), byte(v>>24)
+		m4, m5, m6, m7 := byte(v>>32), byte(v>>40), byte(v>>48), byte(v>>56)
+		dst[0] = m0<<3 | m1>>2
+		dst[1] = m1<<6 | m2<<1 | m3>>4
+		dst[2] = m3<<4 | m4>>1
+		dst[3] = m4<<7 | m5<<2 | m6>>3
+		dst[4] = m6<<5 | m7
+		src, dst = src[8:], dst[5:]
+	}
+	return true
 }
 
 // checkCanonical rejects an encoding that doesn't come back when the decoded
