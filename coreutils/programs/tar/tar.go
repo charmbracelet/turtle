@@ -252,6 +252,7 @@ type archiver struct {
 	// slashes was already written.
 	failed     bool
 	notedSlash bool
+	brokenPipe error
 }
 
 // archiveName returns the archive to operate on: the -f argument, the TAPE
@@ -288,18 +289,38 @@ func (a *archiver) openWriter(ctx context.Context) (io.WriteCloser, error) {
 		if a.rt.Stdout == nil {
 			return nil, errors.New("no standard output available")
 		}
-		return nopCloser{a.rt.Stdout}, nil
+		return stdoutCloser{a.rt.Stdout}, nil
 	}
 	return output.Create(a.rt, ctx, name)
 }
 
-// nopCloser adapts a writer to io.WriteCloser without closing it.
-type nopCloser struct {
-	io.Writer
+// stdoutCloser adapts standard output to io.WriteCloser without closing it,
+// tagging write errors with [*output.WriteError] so they stay distinct from
+// input read failures.
+type stdoutCloser struct {
+	w io.Writer
+}
+
+func (s stdoutCloser) Write(p []byte) (int, error) {
+	n, err := s.w.Write(p)
+	if err != nil {
+		return n, &output.WriteError{Err: err}
+	}
+	return n, nil
 }
 
 // Close implements io.Closer.
-func (nopCloser) Close() error { return nil }
+func (stdoutCloser) Close() error { return nil }
+
+// recordBrokenPipe records a broken-pipe stdout write error so archiving stops
+// silently with exit status 141.
+func (a *archiver) recordBrokenPipe(err error) bool {
+	if writeErr, ok := errors.AsType[*output.WriteError](err); ok && stdopts.IsBrokenPipe(writeErr.Err) {
+		a.brokenPipe = writeErr.Err
+		return true
+	}
+	return false
+}
 
 // fail reports the error of an operation on name, marking the run as failed.
 func (a *archiver) fail(name string, err error) {

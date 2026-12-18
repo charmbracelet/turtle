@@ -59,7 +59,7 @@ func (p *Prog) printEntries(ctx context.Context, entries []string, sep string) e
 			return err
 		}
 		if _, err := io.WriteString(p.Stdout, entry+sep); err != nil {
-			return &coreutils.ExitError{Code: 2, Err: err}
+			return stdopts.WriteExitError(2, err)
 		}
 	}
 	return nil
@@ -84,7 +84,7 @@ func (p *Prog) printValues(ctx context.Context, names []string, sep string) erro
 			continue
 		}
 		if _, err := io.WriteString(p.Stdout, value+sep); err != nil {
-			return &coreutils.ExitError{Code: 2, Err: err}
+			return stdopts.WriteExitError(2, err)
 		}
 	}
 	if missing {

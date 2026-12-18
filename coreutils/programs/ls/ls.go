@@ -379,6 +379,9 @@ func (l *lister) listDir(ctx context.Context, e entry, header bool) error {
 	}
 	if header {
 		l.writeHeader(e.name)
+		if err := l.out.Err(); err != nil {
+			return err
+		}
 	}
 	entries, err := l.readEntries(e.path, e.name)
 	if err != nil {

@@ -170,7 +170,7 @@ func (s *searcher) line(data []byte, num, off int64) {
 		// The input is left as soon as it is, since the next line may be
 		// slow to come from a pipe.
 		s.w.line(false, num, off, data)
-		if !s.w.trailing() {
+		if !s.w.trailing() || s.w.err != nil {
 			s.done = true
 		}
 		return
@@ -203,6 +203,10 @@ func (s *searcher) line(data []byte, num, off int64) {
 		}
 	default:
 		s.w.line(selected, num, off, data)
+		if s.w.err != nil {
+			s.done = true
+			return
+		}
 	}
 	if s.opts.maxCount >= 0 && s.count >= s.opts.maxCount {
 		// Stop after the selected lines the max count asks for, but write

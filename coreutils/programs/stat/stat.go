@@ -133,7 +133,11 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		if err != nil {
 			// The text before the invalid directive is written, the way
 			// GNU leaves what it wrote before the directive fails it.
-			fmt.Fprint(p.Stdout, out)
+			if out != "" {
+				if _, werr := fmt.Fprint(p.Stdout, out); werr != nil {
+					return stdopts.ReportWriteError(p.Runtime, "stat", 1, werr)
+				}
+			}
 			stdopts.Errorf(p.Runtime, "stat", "%v", err)
 			return &coreutils.ExitError{Code: 1}
 		}
@@ -141,7 +145,11 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 			// --format is newline-terminated, unlike --printf.
 			out += "\n"
 		}
-		fmt.Fprint(p.Stdout, out)
+		if out != "" {
+			if _, err := fmt.Fprint(p.Stdout, out); err != nil {
+				return stdopts.ReportWriteError(p.Runtime, "stat", 1, err)
+			}
+		}
 		failed = failed || fail
 	}
 	if failed {

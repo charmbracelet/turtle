@@ -168,6 +168,9 @@ func (r *runner) operand(ctx context.Context, name string) error {
 		} else {
 			r.file(fi, name, depth, acc)
 		}
+		if err := r.out.Err(); err != nil {
+			return false, err
+		}
 		return true, nil
 	})
 }

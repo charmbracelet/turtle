@@ -66,7 +66,7 @@ type andExpr struct {
 func (e andExpr) needsInfo() bool { return e.left.needsInfo() || e.right.needsInfo() }
 
 func (e andExpr) eval(s *state, f file) bool {
-	if !e.left.eval(s, f) {
+	if s.brokenPipe || !e.left.eval(s, f) || s.brokenPipe {
 		return false
 	}
 	return e.right.eval(s, f)
@@ -81,8 +81,14 @@ type orExpr struct {
 func (e orExpr) needsInfo() bool { return e.left.needsInfo() || e.right.needsInfo() }
 
 func (e orExpr) eval(s *state, f file) bool {
+	if s.brokenPipe {
+		return false
+	}
 	if e.left.eval(s, f) {
 		return true
+	}
+	if s.brokenPipe {
+		return false
 	}
 	return e.right.eval(s, f)
 }
@@ -95,6 +101,9 @@ type notExpr struct {
 func (e notExpr) needsInfo() bool { return e.inner.needsInfo() }
 
 func (e notExpr) eval(s *state, f file) bool {
+	if s.brokenPipe {
+		return false
+	}
 	return !e.inner.eval(s, f)
 }
 
@@ -107,7 +116,13 @@ type listExpr struct {
 func (e listExpr) needsInfo() bool { return e.left.needsInfo() || e.right.needsInfo() }
 
 func (e listExpr) eval(s *state, f file) bool {
+	if s.brokenPipe {
+		return false
+	}
 	e.left.eval(s, f)
+	if s.brokenPipe {
+		return false
+	}
 	return e.right.eval(s, f)
 }
 

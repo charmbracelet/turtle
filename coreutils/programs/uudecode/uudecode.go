@@ -120,8 +120,7 @@ func (p *Prog) decode(ctx context.Context, br *bufio.Reader, in input.Input, out
 	}
 	switch {
 	case w.err != nil:
-		stdopts.Errorf(p.Runtime, "uudecode", "%s: %v", name, w.err)
-		return &coreutils.ExitError{Code: 1, Err: w.err}
+		return stdopts.ReportWriteErrorf(p.Runtime, "uudecode", 1, w.err, "%s: %v", name, w.err)
 	case err == nil:
 		return nil
 	case ctx.Err() != nil:

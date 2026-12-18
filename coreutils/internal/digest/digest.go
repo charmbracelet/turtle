@@ -152,8 +152,7 @@ func (a Algorithm) digests(ctx context.Context, rt *coreutils.Runtime, opts opti
 			continue
 		}
 		if _, err := io.WriteString(rt.Stdout, a.line(opts, name, sum)); err != nil {
-			stdopts.Errorf(rt, a.Name, "write error: %v", err)
-			return &coreutils.ExitError{Code: 1, Err: err}
+			return stdopts.ReportWriteError(rt, a.Name, 1, err)
 		}
 		if err := ctx.Err(); err != nil {
 			return err

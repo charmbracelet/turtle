@@ -16,7 +16,12 @@ func (s *state) runExec(dir string, args []string) int {
 		s.failed = true
 		return 1
 	}
-	_ = s.stdout.Flush()
+	if err := s.stdout.Flush(); err != nil {
+		s.writeError(err)
+		if s.brokenPipe {
+			return 1
+		}
+	}
 	status, err := s.p.Exec(s.ctx, coreutils.ExecOpts{Name: args[0], Args: args[1:], Dir: dir, Env: s.p.EnvList()})
 	return execResult(s, args[0], status, err)
 }
@@ -61,6 +66,9 @@ func (s *state) flushExec(e *execExpr) {
 	}
 	e.set = e.set[:0]
 	for _, dir := range order {
+		if s.brokenPipe {
+			return
+		}
 		args := append(append([]string{}, e.args[:len(e.args)-1]...), dirs[dir]...)
 		if s.runExec(dir, args) != 0 {
 			s.execFailed = true
@@ -81,6 +89,9 @@ func itemArgs(set []execItem) []string {
 // pathnames it still holds.
 func (s *state) flush() {
 	for _, e := range s.execs {
+		if s.brokenPipe {
+			return
+		}
 		s.flushExec(e)
 	}
 }
@@ -95,7 +106,12 @@ func (s *state) confirm(args []string) bool {
 	if s.stdin == nil {
 		s.stdin = bufio.NewReader(s.p.Stdin)
 	}
-	_ = s.stdout.Flush()
+	if err := s.stdout.Flush(); err != nil {
+		s.writeError(err)
+		if s.brokenPipe {
+			return false
+		}
+	}
 	fmt.Fprint(s.p.Stderr, strings.Join(args, " "), " ? ")
 	line, err := s.stdin.ReadString('\n')
 	if err != nil && line == "" {

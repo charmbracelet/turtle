@@ -88,7 +88,7 @@ func (p *Prog) locate(ctx context.Context, opts options, operands []string) erro
 		}
 		found, err := p.locateOne(opts, filepath.ToSlash(arg), path, wd, home)
 		if err != nil {
-			return &coreutils.ExitError{Code: 1, Err: err}
+			return stdopts.WriteExitError(1, err)
 		}
 		if !found {
 			fails++
@@ -252,7 +252,7 @@ func (p *Prog) fail(name, path string) {
 func (p *Prog) printVersion() error {
 	_, err := fmt.Fprint(p.Stdout, stdopts.VersionText("which"))
 	if err != nil {
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return stdopts.WriteExitError(1, err)
 	}
 	return nil
 }

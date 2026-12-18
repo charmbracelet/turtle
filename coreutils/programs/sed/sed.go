@@ -86,15 +86,20 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	} else {
 		res, err = p.run(ctx, cmds, files, opts, quiet, stdout)
 	}
-	if ferr := stdout.Flush(); ferr != nil && err == nil {
-		err = writeError(ferr)
+	if ctx.Err() != nil {
+		err = ctx.Err()
 	}
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
+		if _, isWrite := errors.AsType[*output.WriteError](err); !isWrite {
+			stdout.Errorf("%v", err)
+			err = &coreutils.ExitError{Code: 1, Err: err}
+		}
+	}
+	if err = stdout.Finish(1, err); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		stdopts.Errorf(p.Runtime, "sed", "%v", err)
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return err
 	}
 	if res.openFailed {
 		return &coreutils.ExitError{Code: 2}

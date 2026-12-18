@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"charm.land/turtle/coreutils"
+	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/fsx"
 )
 
@@ -599,7 +600,7 @@ func (r *run) stop(ctx context.Context, err error) error {
 	}
 	if writeErr, ok := errors.AsType[*writeError](err); ok {
 		r.failed = true
-		return &coreutils.ExitError{Code: 1, Err: writeErr.err}
+		return stdopts.WriteExitError(1, writeErr.err)
 	}
 	return nil
 }

@@ -25,7 +25,7 @@ func (l *lister) list(ctx context.Context, entries []entry, dir bool) error {
 		l.printed = true
 	}
 	if len(entries) == 0 {
-		return nil
+		return l.out.Err()
 	}
 
 	lines := make([]line, len(entries))
@@ -63,7 +63,9 @@ func (l *lister) list(ctx context.Context, entries []entry, dir bool) error {
 
 	if l.opts.long {
 		for _, ln := range lines {
-			l.out.WriteString(ln.longString(fields, l.opts) + l.eol)
+			if _, err := l.out.WriteString(ln.longString(fields, l.opts) + l.eol); err != nil {
+				return err
+			}
 		}
 	} else {
 		names := make([]string, len(lines))
@@ -79,12 +81,14 @@ func (l *lister) list(ctx context.Context, entries []entry, dir bool) error {
 			l.writeSeparated(names, ',')
 		default:
 			for _, name := range names {
-				l.out.WriteString(name + l.eol)
+				if _, err := l.out.WriteString(name + l.eol); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	l.printed = true
-	return nil
+	return l.out.Err()
 }
 
 // alignQuotes reports whether the unquoted names of a listing are padded

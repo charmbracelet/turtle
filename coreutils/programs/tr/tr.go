@@ -22,6 +22,7 @@ import (
 	"charm.land/turtle/coreutils/internal/charset"
 	"charm.land/turtle/coreutils/internal/ctxio"
 	"charm.land/turtle/coreutils/internal/getopt"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/stdopts"
 )
 
@@ -70,6 +71,9 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if writeErr, ok := errors.AsType[*output.WriteError](err); ok {
+			return stdopts.ReportWriteError(p.Runtime, "tr", 1, writeErr.Err)
+		}
 		stdopts.Errorf(p.Runtime, "tr", "%v", err)
 		return &coreutils.ExitError{Code: 1, Err: err}
 	}
@@ -96,8 +100,10 @@ func (p *Prog) copy(ctx context.Context, t *translator) error {
 			}
 			out = t.translate(data[:len(data)-hold], out)
 			carry = append(carry[:0], data[len(data)-hold:]...)
-			if _, err := p.Stdout.Write(out); err != nil {
-				return fmt.Errorf("write error: %w", err)
+			if len(out) > 0 {
+				if _, err := p.Stdout.Write(out); err != nil {
+					return &output.WriteError{Err: err}
+				}
 			}
 			out = out[:0]
 		}

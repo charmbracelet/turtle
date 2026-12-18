@@ -117,7 +117,9 @@ func (p *Prog) exec(ctx context.Context, system coreutils.ExecFunc, opts coreuti
 // describe handles the arguments of a process which named no utility.
 func (p *Prog) describe(prog string, args []string) error {
 	if len(args) == 0 {
-		fmt.Fprint(p.Stdout, usage(prog))
+		if _, err := fmt.Fprint(p.Stdout, usage(prog)); err != nil {
+			return stdopts.WriteExitError(1, err)
+		}
 		return &coreutils.ExitError{Code: 1}
 	}
 	done, err := stdopts.Check(p.Runtime, prog, usage(prog), options, args)
@@ -155,7 +157,9 @@ func (p *Prog) describe(prog string, args []string) error {
 			return stdopts.UsageError(p.Runtime, prog, fmt.Errorf("extra operand '%s'", rest[0]))
 		}
 		for _, name := range slices.Sorted(maps.Keys(p.news)) {
-			fmt.Fprintln(p.Stdout, name)
+			if _, err := fmt.Fprintln(p.Stdout, name); err != nil {
+				return stdopts.ReportWriteError(p.Runtime, prog, 1, err)
+			}
 		}
 		return nil
 	case opts.symbolic || opts.force || opts.dryRun:

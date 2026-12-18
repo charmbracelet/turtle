@@ -258,8 +258,7 @@ func (p *Prog) invoke(ctx context.Context, out io.Writer, opts settings, utility
 		command: command(utility, args),
 	}
 	if err := p.writeStats(out, opts, st, haveBefore && haveAfter); err != nil {
-		stdopts.Errorf(p.Runtime, "time", "write error: %v", err)
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return stdopts.ReportWriteError(p.Runtime, "time", 1, err)
 	}
 	if status != 0 {
 		return &coreutils.ExitError{Code: status}

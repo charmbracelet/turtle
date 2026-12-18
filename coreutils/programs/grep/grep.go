@@ -117,6 +117,9 @@ func (p *Prog) runInputs(ctx context.Context, m *matcher, opts options, files []
 		if opts.output == 'q' && selected {
 			return selected, failed, nil
 		}
+		if err := p.out.Err(); err != nil {
+			return selected, failed, err
+		}
 	}
 	return selected, failed, nil
 }

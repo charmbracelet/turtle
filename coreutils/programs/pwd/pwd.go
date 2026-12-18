@@ -41,7 +41,7 @@ func (p *Prog) Run(_ context.Context, args ...string) error {
 		return err
 	}
 	if _, err := io.WriteString(p.Stdout, filepath.ToSlash(dir)+"\n"); err != nil {
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return stdopts.WriteExitError(1, err)
 	}
 	return nil
 }

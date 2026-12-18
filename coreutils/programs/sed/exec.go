@@ -16,6 +16,7 @@ import (
 
 	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
+	"charm.land/turtle/coreutils/internal/stdopts"
 	"charm.land/turtle/fsx"
 )
 
@@ -69,7 +70,10 @@ type bufWriter interface {
 }
 
 func writeError(err error) error {
-	return fmt.Errorf("write error: %v", err)
+	if _, ok := errors.AsType[*output.WriteError](err); ok {
+		return err
+	}
+	return &output.WriteError{Err: err}
 }
 
 // run executes the script against the input, writing the output to stdout.
@@ -174,7 +178,8 @@ func (p *Prog) runInPlace(ctx context.Context, script string, o *options, files 
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
-		if one.quit {
+		_, isWrite := errors.AsType[*output.WriteError](err)
+		if one.quit || (isWrite && stdopts.IsBrokenPipe(err)) {
 			break
 		}
 	}

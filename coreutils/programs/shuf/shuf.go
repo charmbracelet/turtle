@@ -192,12 +192,10 @@ func (p *Prog) write(ctx context.Context, g *rng, opts options, count uint64, li
 			stdopts.Errorf(p.Runtime, "shuf", "%v", err)
 			return &coreutils.ExitError{Code: 1, Err: err}
 		}
-		stdopts.Errorf(p.Runtime, "shuf", "write error: %v", patherr.Unwrap(err))
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return stdopts.ReportWriteErrorf(p.Runtime, "shuf", 1, err, "write error: %v", patherr.Unwrap(err))
 	}
 	if err := w.Flush(); err != nil {
-		stdopts.Errorf(p.Runtime, "shuf", "write error: %v", patherr.Unwrap(err))
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return stdopts.ReportWriteErrorf(p.Runtime, "shuf", 1, err, "write error: %v", patherr.Unwrap(err))
 	}
 	return nil
 }

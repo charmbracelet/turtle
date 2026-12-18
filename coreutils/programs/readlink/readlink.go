@@ -86,7 +86,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 			continue
 		}
 		if _, err := fmt.Fprintf(p.Stdout, "%s%s", out, delims); err != nil {
-			return &coreutils.ExitError{Code: 1, Err: err}
+			return stdopts.WriteExitError(1, err)
 		}
 	}
 	if !ok {

@@ -43,8 +43,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	}
 	count := p.count(opts)
 	if _, err := fmt.Fprintln(p.Stdout, count); err != nil {
-		stdopts.Errorf(p.Runtime, "nproc", "write error: %v", err)
-		return &coreutils.ExitError{Code: 1, Err: err}
+		return stdopts.ReportWriteError(p.Runtime, "nproc", 1, err)
 	}
 	return nil
 }

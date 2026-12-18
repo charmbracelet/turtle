@@ -55,7 +55,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		// like the other implementations do before parsing.
 		result := dirname(filepath.ToSlash(name)) + sep
 		if _, err := io.WriteString(p.Stdout, result); err != nil {
-			return &coreutils.ExitError{Code: 1, Err: err}
+			return stdopts.WriteExitError(1, err)
 		}
 	}
 	return nil

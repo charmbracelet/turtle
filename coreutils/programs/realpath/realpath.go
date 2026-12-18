@@ -127,7 +127,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		}
 		out = p.relative(out, relTo, relBase)
 		if _, err := io.WriteString(p.Stdout, out+delims); err != nil {
-			return &coreutils.ExitError{Code: 1, Err: err}
+			return stdopts.WriteExitError(1, err)
 		}
 	}
 	if !ok {

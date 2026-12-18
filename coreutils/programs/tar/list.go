@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"charm.land/turtle/coreutils/internal/fsop"
+	"charm.land/turtle/coreutils/internal/stdopts"
 )
 
 // list writes the names of the entries of the archive to the standard
@@ -46,10 +47,14 @@ func (a *archiver) list(ctx context.Context, operands []string) error {
 		if a.opts.interactive && !fsop.Confirm(a.rt, "tar", "list", hdr.Name) {
 			continue
 		}
+		var line string
 		if a.opts.verbose {
-			fmt.Fprintln(a.rt.Stdout, longLine(hdr))
+			line = longLine(hdr)
 		} else {
-			fmt.Fprintln(a.rt.Stdout, hdr.Name)
+			line = hdr.Name
+		}
+		if _, err := fmt.Fprintln(a.rt.Stdout, line); err != nil {
+			return stdopts.ReportWriteError(a.rt, "tar", 1, err)
 		}
 	}
 	a.reportMissing(operands, matched)

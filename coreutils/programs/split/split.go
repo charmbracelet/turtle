@@ -113,7 +113,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		case errors.Is(err, errSuffixesExhausted):
 			stdopts.Errorf(p.Runtime, "split", "%v", err)
 		case errors.As(err, &writeErr):
-			stdopts.Errorf(p.Runtime, "split", "%s: %v", writeErr.name, patherr.Unwrap(writeErr.err))
+			return stdopts.ReportWriteErrorf(p.Runtime, "split", 1, writeErr.err, "%s: %v", writeErr.name, patherr.Unwrap(writeErr.err))
 		case errors.As(err, &readErr):
 			stdopts.Errorf(p.Runtime, "split", "%s: %v", name, patherr.Unwrap(readErr.err))
 		default:

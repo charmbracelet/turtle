@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"strconv"
 	"strings"
@@ -334,19 +333,9 @@ func extraNumber(f format, value float64, prev string, last float64) string {
 	return s
 }
 
-// write writes s to the standard output, with a write failure exiting with
-// status 1.
-func (p *Prog) write(s string) error {
-	if _, err := io.WriteString(p.Stdout, s); err != nil {
-		return &coreutils.ExitError{Code: 1, Err: err}
-	}
-	return nil
-}
-
 // writeError reports a failure writing to the standard output.
 func (p *Prog) writeError(err error) error {
-	stdopts.Errorf(p.Runtime, "seq", "write error: %v", err)
-	return &coreutils.ExitError{Code: 1, Err: err}
+	return stdopts.ReportWriteError(p.Runtime, "seq", 1, err)
 }
 
 // usageErrorf writes a diagnostic message to the standard error, followed by

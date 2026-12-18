@@ -76,8 +76,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 			var writeErr *writeError
 			switch {
 			case errors.As(err, &writeErr):
-				stdopts.Errorf(p.Runtime, "nl", "write error: %v", writeErr.err)
-				return &coreutils.ExitError{Code: 1, Err: writeErr.err}
+				return stdopts.ReportWriteError(p.Runtime, "nl", 1, writeErr.err)
 			case ctx.Err() != nil:
 				return ctx.Err()
 			case errors.Is(err, errOverflow):

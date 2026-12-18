@@ -9,10 +9,12 @@ package bc
 import (
 	"context"
 	"errors"
+	"io"
 
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
+	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
 	"charm.land/turtle/coreutils/internal/stdopts"
 )
@@ -57,7 +59,7 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	if err != nil {
 		return stdopts.UsageError(p.Runtime, "bc", err)
 	}
-	in := newInterp(ctx, p.Stdout, p.Stderr)
+	in := newInterp(ctx, writeErrWriter{w: p.Stdout}, p.Stderr)
 	in.recoverable = p.interactive()
 	if math {
 		in.enableMath()
@@ -127,9 +129,35 @@ func (e *inputError) Error() string { return e.err.Error() }
 
 func (e *inputError) Unwrap() error { return e.err }
 
+type writeErrWriter struct {
+	w io.Writer
+}
+
+func (w writeErrWriter) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	if err != nil {
+		return n, &output.WriteError{Err: err}
+	}
+	return n, nil
+}
+
+func (w writeErrWriter) WriteString(s string) (int, error) {
+	n, err := io.WriteString(w.w, s)
+	if err != nil {
+		return n, &output.WriteError{Err: err}
+	}
+	return n, nil
+}
+
 // fail reports a failure of the input or of the output, naming the input when
 // the failure came from one, and returns the error to exit with.
 func (p *Prog) fail(err error) error {
+	if writeErr, ok := errors.AsType[*output.WriteError](err); ok {
+		if inputErr, ok := errors.AsType[*inputError](err); ok {
+			return stdopts.ReportWriteErrorf(p.Runtime, "bc", 1, writeErr.Err, "%s: %v", inputErr.label, inputErr.err)
+		}
+		return stdopts.ReportWriteErrorf(p.Runtime, "bc", 1, writeErr.Err, "%v", writeErr.Err)
+	}
 	if inputErr, ok := errors.AsType[*inputError](err); ok {
 		stdopts.Errorf(p.Runtime, "bc", "%s: %v", inputErr.label, inputErr.err)
 	} else {
