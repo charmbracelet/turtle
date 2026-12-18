@@ -486,16 +486,16 @@ func TestRunLineCommands(t *testing.T) {
 			Want:  strings.Repeat("\\", 9) + "\n" + strings.Repeat("\\", 4) + "$\n",
 		},
 		{
-			Name:  "l allows blanks before its width",
-			Stdin: strings.NewReader(strings.Repeat("x", 10) + "\n"),
-			Args:  []string{"l 5;d"},
-			Want:  strings.Repeat("x", 4) + "\\\n" + strings.Repeat("x", 4) + "\\\n" + strings.Repeat("x", 2) + "$\n",
-		},
-		{
 			Name:  "l takes a wrap width as its argument",
 			Stdin: strings.NewReader(strings.Repeat("x", 15) + "\n"),
 			Args:  []string{"l10;d"},
 			Want:  strings.Repeat("x", 9) + "\\\n" + strings.Repeat("x", 6) + "$\n",
+		},
+		{
+			Name:  "l allows blanks before its width",
+			Stdin: strings.NewReader(strings.Repeat("x", 10) + "\n"),
+			Args:  []string{"l 5;d"},
+			Want:  strings.Repeat("x", 4) + "\\\n" + strings.Repeat("x", 4) + "\\\n" + strings.Repeat("x", 2) + "$\n",
 		},
 		{
 			Name:  "l with a zero width doesn't fold",
@@ -1598,6 +1598,36 @@ func TestRunNullData(t *testing.T) {
 			Stdin: strings.NewReader("abc\x00def\nghi\x00"),
 			Args:  []string{"-z", "-n", "l5;d"},
 			Want:  "abc$\x00def\\\x00\\ngh\\\x00i$\x00",
+		},
+		{
+			Name:  "-z a ends its text with a newline",
+			Stdin: strings.NewReader("abc\x00def\x00"),
+			Args:  []string{"-z", "a X"},
+			Want:  "abc\x00X\ndef\x00X\n",
+		},
+		{
+			Name:  "-z a ends a multiline text with a newline",
+			Stdin: strings.NewReader("abc\x00"),
+			Args:  []string{"-z", "a\\\nX\\\nY"},
+			Want:  "abc\x00X\nY\n",
+		},
+		{
+			Name:  "-z i keeps the NUL terminator",
+			Stdin: strings.NewReader("abc\x00def\x00"),
+			Args:  []string{"-z", "i X"},
+			Want:  "X\x00abc\x00X\x00def\x00",
+		},
+		{
+			Name:  "-z i keeps NUL on a multiline text",
+			Stdin: strings.NewReader("abc\x00"),
+			Args:  []string{"-z", "i\\\nX\\\nY"},
+			Want:  "X\nY\x00abc\x00",
+		},
+		{
+			Name:  "-z c keeps the NUL terminator",
+			Stdin: strings.NewReader("abc\x00def\x00"),
+			Args:  []string{"-z", "c X"},
+			Want:  "X\x00X\x00",
 		},
 	}
 	runCases(t, tests)

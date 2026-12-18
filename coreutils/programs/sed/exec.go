@@ -690,7 +690,8 @@ func (r *runner) flushPending() error {
 				return err
 			}
 		default:
-			if err := r.write(out.text + r.sep); err != nil {
+			// GNU sed ends the text of a with a newline even with -z.
+			if err := r.write(out.text + "\n"); err != nil {
 				return err
 			}
 		}
