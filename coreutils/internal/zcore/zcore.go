@@ -478,7 +478,8 @@ func (r *run) decompressFile(ctx context.Context, operand string) {
 		r.fail(operand, err)
 		return
 	}
-	if out == in {
+	// Path aliases like ./a.gz and sub/../a.gz can name the input itself.
+	if r.rt.FsPath(out) == r.rt.FsPath(in) {
 		r.fail(operand, errors.New("cannot overwrite compressed file"))
 		return
 	}
@@ -502,6 +503,11 @@ func (r *run) decompressFile(ctx context.Context, operand string) {
 			return
 		}
 		r.fail(operand, decodeError(err))
+		return
+	}
+	if err := file.Close(); err != nil {
+		r.remove(out)
+		r.fail(operand, err)
 		return
 	}
 

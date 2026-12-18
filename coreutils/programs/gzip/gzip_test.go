@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -727,6 +728,85 @@ func TestGunzipSuffixes(t *testing.T) {
 		}
 		wantData(t, fsys, map[string]string{"a.gz": string(fsys["a.gz"].Data)})
 	})
+}
+
+func TestGunzipSameInputPaths(t *testing.T) {
+	tests := []struct {
+		name       string
+		operand    string
+		storedName string
+		force      bool
+		wantOut    string
+	}{
+		{"same name with force", "a.gz", "a.gz", true, ""},
+		{"dot prefix with force", "./a.gz", "a.gz", true, ""},
+		{"parent prefix with force", "sub/../a.gz", "a.gz", true, ""},
+		{"dot prefix without force", "./a.gz", "a.gz", false, ""},
+		{"different stored name with dot prefix", "./a.gz", "named.txt", false, "named.txt"},
+		{"different stored name with parent prefix", "sub/../a.gz", "named.txt", false, "named.txt"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			data := []byte(gz(t, test.storedName, mtime, "alpha\n"))
+			if err := os.WriteFile(filepath.Join(dir, "a.gz"), data, 0o644); err != nil {
+				t.Fatalf("WriteFile() error = %v", err)
+			}
+			if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+				t.Fatalf("Mkdir() error = %v", err)
+			}
+
+			args := []string{"-N"}
+			if test.force {
+				args = append(args, "-f")
+			}
+			args = append(args, test.operand)
+			var stderr bytes.Buffer
+			rt := &coreutils.Runtime{
+				Stdin:   strings.NewReader(""),
+				Stdout:  io.Discard,
+				Stderr:  &stderr,
+				FS:      fsx.SystemFS(dir),
+				Environ: func() []string { return nil },
+			}
+
+			err := Gunzip(rt).Run(t.Context(), args...)
+			if test.wantOut == "" {
+				var exitErr *coreutils.ExitError
+				if !errors.As(err, &exitErr) || exitErr.Code != 1 {
+					t.Fatalf("Run() error = %v, want exit 1", err)
+				}
+				if !strings.Contains(stderr.String(), "cannot overwrite compressed file") {
+					t.Errorf("stderr = %q, want it to refuse the stored name", stderr.String())
+				}
+				got, err := os.ReadFile(filepath.Join(dir, "a.gz"))
+				if err != nil {
+					t.Fatalf("compressed input: %v", err)
+				}
+				if !bytes.Equal(got, data) {
+					t.Error("compressed input changed")
+				}
+				if _, err := os.Stat(filepath.Join(dir, "a")); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("a: unexpected output file (err = %v)", err)
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("Run() error = %v, want nil", err)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, test.wantOut))
+			if err != nil {
+				t.Fatalf("%s: %v", test.wantOut, err)
+			}
+			if string(got) != "alpha\n" {
+				t.Errorf("%s = %q, want alpha\\n", test.wantOut, got)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "a.gz")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("a.gz: want the input removed (err = %v)", err)
+			}
+		})
+	}
 }
 
 func TestZcat(t *testing.T) {
