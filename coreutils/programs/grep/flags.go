@@ -188,7 +188,11 @@ matches a pattern.
 func parseFlags(args []string) (options, []string, error) {
 	opts := options{mode: 'B', output: 'o', maxCount: -1, groupSep: "--"}
 	var matcher byte
-	operands, err := optSet.Parse(expandContextArgs(args), func(opt rune, value string) error {
+	expanded, err := expandContextArgs(args)
+	if err != nil {
+		return options{}, nil, err
+	}
+	operands, err := optSet.Parse(expanded, func(opt rune, value string) error {
 		switch opt {
 		case 'A':
 			n, err := count(value, false)

@@ -1,8 +1,10 @@
 package grep
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"path"
 	"regexp"
 	"strconv"
@@ -185,28 +187,41 @@ func (o *options) addSelector(pattern string, include bool) error {
 	return nil
 }
 
-// count parses the argument of a context or max count option. A max count
-// of -1 means infinity.
+// count parses the argument of a context or max count option. A negative
+// max count means infinity, and values outside int64 clamp or fail as GNU
+// grep does.
 func count(value string, max bool) (int64, error) {
-	n, err := strconv.ParseInt(value, 10, 64)
-	min := int64(0)
-	if max {
-		min = -1
-	}
-	if err != nil || n < min {
-		if max {
-			return 0, fmt.Errorf("invalid max count '%s'", value)
+	s := strings.TrimLeft(value, " \t\n\v\f\r")
+	n, err := strconv.ParseInt(s, 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		switch {
+		case !strings.HasPrefix(s, "-"):
+			return math.MaxInt64, nil
+		case max:
+			return -1, nil
 		}
-		return 0, fmt.Errorf("invalid context length argument '%s'", value)
+	} else if err == nil {
+		if max {
+			if n < 0 {
+				return -1, nil
+			}
+			return n, nil
+		}
+		if n >= 0 {
+			return n, nil
+		}
 	}
-	return n, nil
+	if max {
+		return 0, fmt.Errorf("invalid max count '%s'", value)
+	}
+	return 0, fmt.Errorf("invalid context length argument '%s'", value)
 }
 
 // expandContextArgs rewrites the old-style -NUM context options, which
-// getopt can't describe, into their --context=NUM form. It walks the option
-// syntax until the first operand, so the argument of a valued option is
-// never taken for one.
-func expandContextArgs(args []string) []string {
+// getopt can't describe, into their --context=NUM form. It walks the whole
+// option syntax, including operands and short groups, so the argument of a
+// valued option is never taken for one.
+func expandContextArgs(args []string) ([]string, error) {
 	valuedShort := "efmABCdD"
 	valuedLong := map[string]bool{
 		"regexp": true, "file": true, "max-count": true,
@@ -220,9 +235,9 @@ func expandContextArgs(args []string) []string {
 		arg := args[i]
 		switch {
 		case arg == "--":
-			return append(out, args[i:]...)
+			return append(out, args[i:]...), nil
 		case arg == "-" || !strings.HasPrefix(arg, "-"):
-			return append(out, args[i:]...)
+			out = append(out, arg)
 		case strings.HasPrefix(arg, "--"):
 			out = append(out, arg)
 			name, _, given := strings.Cut(arg[2:], "=")
@@ -230,36 +245,39 @@ func expandContextArgs(args []string) []string {
 				i++
 				out = append(out, args[i])
 			}
-		case isContextNum(arg):
-			out = append(out, "--context="+arg[1:])
 		default:
-			// A group of short options ends at a valued one, whose
-			// argument may come in the next argument.
-			out = append(out, arg)
-			for j := 1; j < len(arg); j++ {
-				if strings.IndexByte(valuedShort, arg[j]) >= 0 {
-					if j == len(arg)-1 && i+1 < len(args) {
+			// Digits in a short group are context options; the group
+			// ends at a valued option, whose argument may come next.
+			for j := 1; j < len(arg); {
+				c := arg[j]
+				if c >= '0' && c <= '9' {
+					k := j + 1
+					for k < len(arg) && arg[k] >= '0' && arg[k] <= '9' {
+						k++
+					}
+					digits := arg[j:k]
+					if _, err := strconv.ParseInt(digits, 10, 64); err != nil {
+						return nil, fmt.Errorf("invalid context length argument '%s'", digits)
+					}
+					out = append(out, "--context="+digits)
+					j = k
+					continue
+				}
+				if strings.IndexByte(valuedShort, c) >= 0 {
+					out = append(out, "-"+arg[j:])
+					if j+1 == len(arg) && i+1 < len(args) {
 						i++
 						out = append(out, args[i])
 					}
 					break
 				}
+				if c == '-' {
+					return nil, fmt.Errorf("invalid option -- '-'")
+				}
+				out = append(out, "-"+string(c))
+				j++
 			}
 		}
 	}
-	return out
-}
-
-// isContextNum reports whether an argument is an old-style -NUM context
-// option.
-func isContextNum(arg string) bool {
-	if len(arg) < 2 || arg[0] != '-' {
-		return false
-	}
-	for _, c := range arg[1:] {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
+	return out, nil
 }
