@@ -53,6 +53,17 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 		stdopts.TryHelp(p.Runtime, "sort")
 		return &coreutils.ExitError{Code: 2}
 	}
+	if opts.check != 0 && opts.hasOutput {
+		option := "-co"
+		if opts.check == 'C' {
+			option = "-Co"
+		}
+		stdopts.Errorf(p.Runtime, "sort", "options '%s' are incompatible", option)
+		return &coreutils.ExitError{Code: 2}
+	}
+	if opts.hasOutput && opts.output == "" {
+		return stdopts.UsageError(p.Runtime, "sort", errors.New("invalid zero-length file name"))
+	}
 
 	inputs := make([]input.Input, 0, len(operands))
 	for _, operand := range operands {
@@ -145,7 +156,7 @@ func (p *Prog) check(ctx context.Context, in input.Input, opts options) error {
 			}
 			if disorder {
 				if opts.check == 'c' {
-					stdopts.Errorf(p.Runtime, "sort", "%s:%d: disorder: %s", name, number, cur.data)
+					p.disorder(name, number, cur.data, opts.zeroTerminated)
 				}
 				return &coreutils.ExitError{Code: 1}
 			}
@@ -161,6 +172,19 @@ func (p *Prog) check(ctx context.Context, in input.Input, opts options) error {
 		return p.readError(ctx, in, err)
 	}
 	return nil
+}
+
+// disorder reports a disordered record, terminated by the record delimiter
+// like the record it shows: a NUL with -z, and a newline otherwise.
+func (p *Prog) disorder(name string, number int, line []byte, zero bool) {
+	if p.Runtime.Stderr == nil {
+		return
+	}
+	end := "\n"
+	if zero {
+		end = "\x00"
+	}
+	fmt.Fprintf(p.Runtime.Stderr, "sort: %s:%d: disorder: %s%s", name, number, line, end)
 }
 
 // readText reads a whole input.
@@ -379,9 +403,6 @@ func parseFlags(args []string) (options, []string, error) {
 		case 'n':
 			opts.global.kind = numeric
 		case 'o':
-			if value == "" {
-				return errors.New("invalid zero-length file name")
-			}
 			opts.output = value
 			opts.hasOutput = true
 		case 'r':
@@ -391,10 +412,16 @@ func parseFlags(args []string) (options, []string, error) {
 		case 's':
 			opts.stable = true
 		case 't':
-			if len(value) != 1 {
-				return errors.New("the separator must be a single character")
+			// \0 names the NUL byte, which an argument cannot carry.
+			switch value {
+			case `\0`:
+				opts.sep = 0
+			default:
+				if len(value) != 1 {
+					return errors.New("the separator must be a single character")
+				}
+				opts.sep = int(value[0])
 			}
-			opts.sep = int(value[0])
 		case 'u':
 			opts.unique = true
 		case 'V':
