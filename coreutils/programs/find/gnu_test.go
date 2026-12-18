@@ -569,6 +569,45 @@ func TestRunMinutes(t *testing.T) {
 	}
 }
 
+func TestRunTimeWindows(t *testing.T) {
+	files := fsx.MemoryFS{
+		"future":   {ModTime: testNow.Add(time.Hour)},
+		"older":    {ModTime: testNow.Add(-24*time.Hour - 2*time.Second)},
+		"at24h":    {ModTime: testNow.Add(-24 * time.Hour)},
+		"under24h": {ModTime: testNow.Add(-24*time.Hour + time.Second)},
+		"m30s":     {ModTime: testNow.Add(-30 * time.Second)},
+		"m61s":     {ModTime: testNow.Add(-61 * time.Second)},
+	}
+	tests := []struct {
+		name, path string
+		pred       []string
+		want       bool
+	}{
+		{"future is not zero days", "future", []string{"-mtime", "0"}, false},
+		{"future is less than one day", "future", []string{"-mtime", "-1"}, true},
+		{"future is less than zero days", "future", []string{"-mtime", "-0"}, true},
+		{"just under a day is zero days", "under24h", []string{"-mtime", "0"}, true},
+		{"exactly a day is one day", "at24h", []string{"-mtime", "1"}, true},
+		{"exactly a day is not zero days", "at24h", []string{"-mtime", "0"}, false},
+		{"just over a day is one day", "older", []string{"-mtime", "1"}, true},
+		{"just over a day is not less than one", "older", []string{"-mtime", "-1"}, false},
+		{"thirty seconds is one minute", "m30s", []string{"-mmin", "1"}, true},
+		{"thirty seconds is not zero minutes", "m30s", []string{"-mmin", "0"}, false},
+		{"sixty one seconds is two minutes", "m61s", []string{"-mmin", "2"}, true},
+		{"sixty one seconds is not one minute", "m61s", []string{"-mmin", "1"}, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			want := ""
+			if test.want {
+				want = test.path + "\n"
+			}
+			args := append([]string{test.path}, test.pred...)
+			runTest(t, args, files, nil, nil, want, "", 0)
+		})
+	}
+}
+
 func TestRunDaystart(t *testing.T) {
 	midnight := testNow.Local()
 	midnight = time.Date(midnight.Year(), midnight.Month(), midnight.Day(), 0, 0, 0, 0, midnight.Location())
@@ -585,6 +624,7 @@ func TestRunDaystart(t *testing.T) {
 		{"today is day zero", []string{"today", "yesterday", "before", "-daystart", "-mtime", "0"}, "today\n"},
 		{"yesterday is day one", []string{"today", "yesterday", "before", "-daystart", "-mtime", "1"}, "yesterday\n"},
 		{"two days ago is day two", []string{"today", "yesterday", "before", "-daystart", "-mtime", "2"}, "before\n"},
+		{"an earlier test uses the default origin", []string{"yesterday", "-mtime", "0", "-daystart", "-mtime", "1"}, "yesterday\n"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

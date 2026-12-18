@@ -182,10 +182,10 @@
   with a `B` fail like GNU does when the reference has none.
 * The `-readable`, `-writable` and `-executable` primaries approximate the
   access checks from the permission bits, with no access control list.
-* The `-follow`, `-daystart` and `-regextype` options apply to the whole
-  traversal, not only to the primaries after them, and the regular
-  expressions of `-regex` are POSIX extended ones by default, with the
-  types of `-regextype` reduced to basic and extended.
+* The `-follow` and `-regextype` options apply to the whole traversal, not
+  only to the primaries after them, and the regular expressions of `-regex`
+  are POSIX extended ones by default, with the types of `-regextype`
+  reduced to basic and extended.
 * The `-O` and `-D` options are accepted and change nothing.
 * The `-ls` action follows the GNU layout, with the block counts of a file
   system which reports none taken from the file size, and the fractional
