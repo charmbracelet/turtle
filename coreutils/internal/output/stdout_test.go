@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	"charm.land/turtle/coreutils"
@@ -363,4 +365,89 @@ func TestOpen(t *testing.T) {
 			t.Errorf("Close = %v, output %q, want nil, %q", err, out.String(), "x")
 		}
 	})
+}
+
+func TestWriterErr(t *testing.T) {
+	want := errors.New("disk full")
+	w := Stdout(&coreutils.Runtime{Stdout: errWriter{want}}, "prog")
+	if err := w.Err(); err != nil {
+		t.Fatalf("Err() before failure = %v, want nil", err)
+	}
+	_, _ = w.WriteString("x")
+	_ = w.Flush()
+	err := w.Err()
+	if !errors.Is(err, want) {
+		t.Errorf("Err() = %v, want %v", err, want)
+	}
+	if _, ok := errors.AsType[*WriteError](err); !ok {
+		t.Errorf("Err() = %T, want *WriteError", err)
+	}
+}
+
+func TestFinishBrokenPipe(t *testing.T) {
+	epipePath := &os.PathError{Op: "write", Path: "|1", Err: syscall.EPIPE}
+	tests := []struct {
+		name       string
+		stdout     io.Writer
+		err        error
+		wantErr    error
+		wantCode   int
+		wantStderr string
+	}{
+		{
+			name:     "EPIPE on flush exits 141 silently",
+			stdout:   errWriter{epipePath},
+			wantErr:  syscall.EPIPE,
+			wantCode: 141,
+		},
+		{
+			name:     "ErrClosedPipe on flush exits 141 silently",
+			stdout:   errWriter{io.ErrClosedPipe},
+			wantErr:  io.ErrClosedPipe,
+			wantCode: 141,
+		},
+		{
+			name:     "broken pipe flush wins over non-write exit error",
+			stdout:   errWriter{epipePath},
+			err:      &coreutils.ExitError{Code: 1},
+			wantErr:  syscall.EPIPE,
+			wantCode: 141,
+		},
+		{
+			name:     "run WriteError with broken pipe exits 141 silently",
+			stdout:   &bytes.Buffer{},
+			err:      &WriteError{Err: io.ErrClosedPipe},
+			wantErr:  io.ErrClosedPipe,
+			wantCode: 141,
+		},
+		{
+			name:    "context error wins over broken pipe flush",
+			stdout:  errWriter{epipePath},
+			err:     context.Canceled,
+			wantErr: context.Canceled,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			w := Stdout(&coreutils.Runtime{Stdout: tt.stdout, Stderr: &stderr}, "prog")
+			if _, err := w.WriteString("x"); err != nil {
+				t.Fatalf("WriteString error = %v", err)
+			}
+			got := w.Finish(2, tt.err)
+			if !errors.Is(got, tt.wantErr) {
+				t.Errorf("Finish error = %v, want %v", got, tt.wantErr)
+			}
+			exitErr, ok := errors.AsType[*coreutils.ExitError](got)
+			if tt.wantCode != 0 && (!ok || exitErr.Code != tt.wantCode) {
+				t.Errorf("Finish error = %v, want exit code %d", got, tt.wantCode)
+			}
+			if tt.wantCode == 0 && ok {
+				t.Errorf("Finish error = %v, want no exit error", got)
+			}
+			if stderr.String() != tt.wantStderr {
+				t.Errorf("stderr = %q, want %q", stderr.String(), tt.wantStderr)
+			}
+		})
+	}
 }
