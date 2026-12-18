@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -125,6 +126,22 @@ func TestRun(t *testing.T) {
 			args:     []string{"missing"},
 			files:    fsx.MemoryFS{},
 			wantErr:  "strings: missing: file does not exist\n",
+			wantCode: 1,
+		},
+		{
+			name:     "continues after a missing operand",
+			args:     []string{"missing", "file"},
+			files:    fsx.MemoryFS{"file": {Data: []byte("\x01abcd")}},
+			want:     "abcd\n",
+			wantErr:  "strings: missing: file does not exist\n",
+			wantCode: 1,
+		},
+		{
+			name:     "continues after a directory operand",
+			args:     []string{"dir", "file"},
+			files:    fsx.MemoryFS{"dir/inner": {Data: []byte("x")}, "file": {Data: []byte("\x01abcd")}},
+			want:     "abcd\n",
+			wantErr:  "strings: dir: invalid argument\n",
 			wantCode: 1,
 		},
 	}
@@ -278,3 +295,88 @@ func TestRunWriteError(t *testing.T) {
 type failWriter struct{}
 
 func (failWriter) Write([]byte) (int, error) { return 0, errors.New("boom") }
+
+type denyOpenFS struct{ fsx.MemoryFS }
+
+func (f denyOpenFS) Open(name string) (fs.File, error) {
+	if name == "secret" {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	return f.MemoryFS.Open(name)
+}
+
+type closeFailFS struct {
+	fsx.MemoryFS
+	bad string
+}
+
+func (f closeFailFS) Open(name string) (fs.File, error) {
+	file, err := f.MemoryFS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return closeFailFile{File: file, fail: name == f.bad}, nil
+}
+
+type closeFailFile struct {
+	fs.File
+	fail bool
+}
+
+func (f closeFailFile) Close() error {
+	if f.fail {
+		return errors.New("close boom")
+	}
+	return f.File.Close()
+}
+
+func TestRunContinuesAfterPermissionAndCloseErrors(t *testing.T) {
+	tests := []struct {
+		name     string
+		fsys     fsx.FS
+		args     []string
+		want     string
+		wantErr  string
+		wantCode int
+	}{
+		{
+			name:     "permission denied on open",
+			fsys:     denyOpenFS{MemoryFS: fsx.MemoryFS{"secret": {Data: []byte("\x01abcd")}, "ok": {Data: []byte("\x01efgh")}}},
+			args:     []string{"secret", "ok"},
+			want:     "efgh\n",
+			wantErr:  "strings: secret: permission denied\n",
+			wantCode: 1,
+		},
+		{
+			name:     "close error",
+			fsys:     closeFailFS{MemoryFS: fsx.MemoryFS{"a": {Data: []byte("\x01abcd")}, "b": {Data: []byte("\x01efgh")}}, bad: "a"},
+			args:     []string{"a", "b"},
+			want:     "abcd\nefgh\n",
+			wantErr:  "strings: a: close boom\n",
+			wantCode: 1,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stdout := new(bytes.Buffer)
+			stderr := new(bytes.Buffer)
+			rt := &coreutils.Runtime{Stdout: stdout, Stderr: stderr, FS: test.fsys}
+			err := New(rt).Run(t.Context(), test.args...)
+			code := 0
+			if exitErr, ok := errors.AsType[*coreutils.ExitError](err); ok {
+				code = exitErr.Code
+			} else if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if code != test.wantCode {
+				t.Errorf("Run() exit code = %d, want %d", code, test.wantCode)
+			}
+			if got := stdout.String(); got != test.want {
+				t.Errorf("Run() stdout = %q, want %q", got, test.want)
+			}
+			if got := stderr.String(); got != test.wantErr {
+				t.Errorf("Run() stderr = %q, want %q", got, test.wantErr)
+			}
+		})
+	}
+}

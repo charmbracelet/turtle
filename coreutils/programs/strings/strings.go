@@ -47,8 +47,10 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 }
 
 // run writes the strings of each operand to w, returning write errors
-// unreported.
+// unreported. A failed operand is reported and skipped, with exit status 1
+// when any operand failed.
 func (p *Prog) run(ctx context.Context, w *output.Writer, opts options, operands []string) error {
+	ok := true
 	for _, name := range operands {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -56,7 +58,12 @@ func (p *Prog) run(ctx context.Context, w *output.Writer, opts options, operands
 		in := input.New(name)
 		r, err := input.Open(p.Runtime, ctx, in)
 		if err != nil {
-			return p.fail(w, "%s: %v", name, patherr.Unwrap(err))
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			w.Errorf("%s: %v", name, patherr.Unwrap(err))
+			ok = false
+			continue
 		}
 		sc := &scanner{w: w, opts: opts, label: in.Label()}
 		err = sc.copy(r)
@@ -70,16 +77,14 @@ func (p *Prog) run(ctx context.Context, w *output.Writer, opts options, operands
 		case ctx.Err() != nil:
 			return ctx.Err()
 		default:
-			return p.fail(w, "%s: %v", name, patherr.Unwrap(err))
+			w.Errorf("%s: %v", name, patherr.Unwrap(err))
+			ok = false
 		}
 	}
+	if !ok {
+		return &coreutils.ExitError{Code: 1}
+	}
 	return nil
-}
-
-// fail reports an error after the output written so far.
-func (p *Prog) fail(w *output.Writer, format string, args ...any) error {
-	w.Errorf(format, args...)
-	return &coreutils.ExitError{Code: 1}
 }
 
 // scanner finds the printable runs of one input. It holds a run only until it
