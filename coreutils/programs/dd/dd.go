@@ -342,6 +342,10 @@ func (e *engine) skipInput(ctx context.Context) error {
 	if e.inSeek != nil {
 		if _, err := e.inSeek.Seek(off, io.SeekStart); err == nil {
 			e.inputOffset = off
+			if size, ok := e.inputSize(); ok && size > 0 && off > size {
+				e.inputOffset = size
+				e.warnSkip()
+			}
 			return nil
 		}
 	}
@@ -379,10 +383,33 @@ func (e *engine) skipInput(ctx context.Context) error {
 			break
 		}
 	}
-	if off > 0 && op.status != statusNone {
-		stdopts.Errorf(e.p.Runtime, "dd", "'%s': cannot skip to specified offset", e.inputLabel())
+	if off > 0 {
+		e.warnSkip()
 	}
 	return nil
+}
+
+// warnSkip diagnoses a skip that stopped before the requested offset.
+func (e *engine) warnSkip() {
+	if e.op.status != statusNone {
+		stdopts.Errorf(e.p.Runtime, "dd", "'%s': cannot skip to specified offset", e.inputLabel())
+	}
+}
+
+// inputSize returns the size of a regular input file.
+func (e *engine) inputSize() (int64, bool) {
+	f := e.inFile
+	if f == nil {
+		f, _ = e.p.Stdin.(fs.File)
+	}
+	if f == nil {
+		return 0, false
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return 0, false
+	}
+	return fi.Size(), true
 }
 
 // loop reads the input block by block, converting and writing each block,

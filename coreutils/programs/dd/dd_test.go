@@ -969,6 +969,16 @@ func TestRunSkipError(t *testing.T) {
 			Want:    "",
 			WantErr: "0+0 records in\n0+0 records out\n",
 		},
+		{
+			Name:  "skipping past the end of a seekable file warns",
+			Args:  []string{"if=in.txt", "ibs=2", "skip=3", "of=out.txt"},
+			Files: map[string]string{"in.txt": "abc"},
+			WantFiles: map[string]string{
+				"out.txt": "",
+			},
+			WantErr: "dd: 'in.txt': cannot skip to specified offset\n" +
+				"0+0 records in\n0+0 records out\n",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.Name, func(t *testing.T) {
