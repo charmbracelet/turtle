@@ -320,8 +320,14 @@ func TestRunXType(t *testing.T) {
 			files: symlinkFS(t, "ln", "missing", fsx.MemoryFS{}),
 		},
 		{
-			name:  "a followed link is of the type of its target",
-			args:  []string{"-L", "ln", "-xtype", "f"},
+			name:  "a followed link is checked as itself under -L",
+			args:  []string{"-L", "ln", "-xtype", "l"},
+			files: symlinkFS(t, "ln", "a", fsx.MemoryFS{"a": {}}),
+			want:  "ln\n",
+		},
+		{
+			name:  "a starting link is checked as itself under -H",
+			args:  []string{"-H", "ln", "-xtype", "l"},
 			files: symlinkFS(t, "ln", "a", fsx.MemoryFS{"a": {}}),
 			want:  "ln\n",
 		},
@@ -341,12 +347,6 @@ func TestRunXType(t *testing.T) {
 			name:  "a broken link is not of another type under -L",
 			args:  []string{"-L", "ln", "-xtype", "f"},
 			files: symlinkFS(t, "ln", "missing", fsx.MemoryFS{}),
-		},
-		{
-			name:  "a followed link is of the type of its target",
-			args:  []string{"-L", "ln", "-xtype", "f"},
-			files: symlinkFS(t, "ln", "a", fsx.MemoryFS{"a": {}}),
-			want:  "ln\n",
 		},
 	}
 	for _, test := range tests {

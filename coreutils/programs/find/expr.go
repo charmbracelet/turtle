@@ -204,17 +204,19 @@ type xtypeExpr struct {
 func (xtypeExpr) needsInfo() bool { return false }
 
 func (e xtypeExpr) eval(s *state, f file) bool {
+	// Under -L, and for the starting points under -H, the link is followed
+	// and -xtype checks the link itself; otherwise it checks the target.
+	followed := s.opts.follow == 'L' || f.Depth == 0 && s.opts.follow == 'H'
+	if followed {
+		if lfi, err := fs.Lstat(s.p.FS, f.FSName); err == nil && lfi.Mode()&fs.ModeSymlink != 0 {
+			return matchType(e.typs, fs.ModeSymlink)
+		}
+		return matchType(e.typs, f.Type())
+	}
 	if f.Type()&fs.ModeSymlink == 0 {
 		return matchType(e.typs, f.Type())
 	}
-	// Under -L only the broken links are seen as ones, and under -H the
-	// starting points are followed as -L would.
-	followed := s.opts.follow == 'L' || f.Depth == 0 && s.opts.follow == 'H'
-	if followed {
-		return matchType(e.typs, fs.ModeSymlink)
-	}
-	// Check the type of the target, which a broken or looping link never
-	// reaches: it counts as of type l.
+	// A broken or looping link never reaches its target: it counts as l.
 	tfi, err := fs.Stat(s.p.FS, f.FSName)
 	if err != nil {
 		return matchType(e.typs, fs.ModeSymlink)
