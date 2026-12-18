@@ -177,7 +177,7 @@ func (p *Prog) newEngine(ctx context.Context, op *options) (*engine, error) {
 // openInput opens the file if= names, or wires the standard input.
 func (p *Prog) openInput(ctx context.Context, e *engine) error {
 	op := e.op
-	if op.input == "" {
+	if !op.inputSet {
 		if p.Stdin == nil {
 			return p.noStream("no standard input available")
 		}
@@ -188,7 +188,11 @@ func (p *Prog) openInput(ctx context.Context, e *engine) error {
 	if p.FS == nil {
 		return p.noStream("no file system available")
 	}
-	f, err := p.FS.Open(p.FsName(op.input))
+	name := p.FsName(op.input)
+	if op.input == "" {
+		name = ""
+	}
+	f, err := p.FS.Open(name)
 	if err != nil {
 		stdopts.Errorf(p.Runtime, "dd", "failed to open '%s': %v", op.input, patherr.Unwrap(err))
 		return &coreutils.ExitError{Code: 1, Err: err}
@@ -204,7 +208,7 @@ func (p *Prog) openInput(ctx context.Context, e *engine) error {
 func (p *Prog) openOutput(e *engine) error {
 	op := e.op
 	seekOff := op.seekBlocks*op.obs + op.seekBytes
-	if op.output == "" {
+	if !op.outputSet {
 		if p.Stdout == nil {
 			return p.noStream("no standard output available")
 		}
@@ -234,6 +238,9 @@ func (p *Prog) openOutput(e *engine) error {
 		flag |= os.O_TRUNC
 	}
 	name := p.FsName(op.output)
+	if op.output == "" {
+		name = ""
+	}
 	f, err := p.FS.OpenFile(name, flag, 0o666&^p.Umask.Perm())
 	if err != nil {
 		stdopts.Errorf(p.Runtime, "dd", "failed to open '%s': %v", op.output, patherr.Unwrap(err))
@@ -648,14 +655,14 @@ func (e *engine) printStats() {
 }
 
 func (e *engine) inputLabel() string {
-	if e.op.input == "" {
+	if !e.op.inputSet {
 		return "standard input"
 	}
 	return e.op.input
 }
 
 func (e *engine) outputLabel() string {
-	if e.op.output == "" {
+	if !e.op.outputSet {
 		return "standard output"
 	}
 	return e.op.output

@@ -13,7 +13,8 @@ import (
 
 // options holds the operands of one dd invocation, as parsed.
 type options struct {
-	input, output string
+	input, output       string
+	inputSet, outputSet bool
 
 	ibs, obs, cbs, bs int64
 	twoBufs           bool
@@ -80,9 +81,9 @@ func parseOperands(rt *coreutils.Runtime, args []string) (*options, error) {
 		var err error
 		switch name {
 		case "if":
-			op.input = val
+			op.input, op.inputSet = val, true
 		case "of":
-			op.output = val
+			op.output, op.outputSet = val, true
 		case "conv":
 			var set convSet
 			set, err = parseConversions(val)

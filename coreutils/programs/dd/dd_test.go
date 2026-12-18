@@ -111,6 +111,7 @@ type ddCase struct {
 	WantExit  int
 	WantFiles map[string]string
 
+	Dir   string
 	Files map[string]string
 }
 
@@ -128,6 +129,7 @@ func runCase(t *testing.T, test ddCase) {
 	testutil.Once(t, New, testutil.Case{
 		Name:      test.Name,
 		Stdin:     stdin,
+		Dir:       test.Dir,
 		FS:        fsys,
 		Args:      test.Args,
 		Want:      test.Want,
@@ -457,6 +459,22 @@ func TestRunFiles(t *testing.T) {
 				"out.txt": "hello",
 			},
 			WantErr: "0+1 records in\n0+1 records out\n",
+		},
+		{
+			Name:     "an empty input name fails to open it",
+			Stdin:    strings.NewReader("ignored"),
+			Args:     []string{"if="},
+			Dir:      "work",
+			WantExit: 1,
+			WantErr:  "dd: failed to open '': invalid argument\n",
+		},
+		{
+			Name:     "an empty output name fails to open it",
+			Stdin:    strings.NewReader("ignored"),
+			Args:     []string{"of="},
+			Dir:      "work",
+			WantExit: 1,
+			WantErr:  "dd: failed to open '': invalid argument\n",
 		},
 		{
 			Name:  "of creates the output file",
