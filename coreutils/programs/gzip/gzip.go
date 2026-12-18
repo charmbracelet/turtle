@@ -8,6 +8,7 @@ package gzip
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -77,7 +78,9 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 	set, err := parseFlags(append(envOptions(p.Getenv("GZIP")), args...), p.base)
 	if err != nil {
 		fmt.Fprintf(p.Stderr, "%s: %v\n", p.base.Prog, err)
-		stdopts.TryHelp(p.Runtime, p.base.Prog)
+		if !errors.Is(err, errEmptySuffix) && !errors.Is(err, errSlashSuffix) {
+			stdopts.TryHelp(p.Runtime, p.base.Prog)
+		}
 		return &coreutils.ExitError{Code: 1, Err: err}
 	}
 	switch {
@@ -125,10 +128,17 @@ var longOptions = map[string]rune{
 // optSet describes the options of the utility.
 var optSet = getopt.Set{Valued: "S", Long: longOptions}
 
+// Suffix errors don't carry the help hint GNU gzip omits for them.
+var (
+	errEmptySuffix = errors.New("'': invalid suffix")
+	errSlashSuffix = errors.New("suffix contains '/'")
+)
+
 // parseFlags parses args on top of the base options of the program. Option
 // parsing stops at the first operand or at "--".
 func parseFlags(args []string, base zcore.Options) (settings, error) {
 	set := settings{Options: base}
+	suffixGiven := false
 	operands, err := optSet.Parse(args, func(opt rune, value string) error {
 		switch opt {
 		case 'c', 'd', 'f', 'k', 'N', 'n', 'q', 'r', 't', 'v':
@@ -138,7 +148,11 @@ func parseFlags(args []string, base zcore.Options) (settings, error) {
 		case 'V':
 			set.version = true
 		case 'S':
+			if strings.Contains(value, "/") {
+				return errSlashSuffix
+			}
 			set.Suffix = value
+			suffixGiven = true
 		case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
 			set.Level = int(opt - '0')
 		default:
@@ -148,6 +162,9 @@ func parseFlags(args []string, base zcore.Options) (settings, error) {
 	})
 	if err != nil {
 		return settings{}, err
+	}
+	if suffixGiven && set.Suffix == "" {
+		return settings{}, errEmptySuffix
 	}
 	set.operands = operands
 	return set, nil

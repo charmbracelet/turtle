@@ -354,6 +354,9 @@ func TestGzipUsage(t *testing.T) {
 		{"a long option with a value it doesn't take", []string{"--force=yes"}, "gzip: option '--force=yes' doesn't allow an argument\nTry 'gzip --help' for more information.\n"},
 		{"-S without an argument", []string{"-S"}, "gzip: option requires an argument -- 'S'\nTry 'gzip --help' for more information.\n"},
 		{"--suffix without an argument", []string{"--suffix"}, "gzip: option '--suffix' requires an argument\nTry 'gzip --help' for more information.\n"},
+		{"an empty suffix", []string{"-S", "", "a.txt"}, "gzip: '': invalid suffix\n"},
+		{"an empty long suffix", []string{"--suffix=", "a.txt"}, "gzip: '': invalid suffix\n"},
+		{"a suffix with a slash", []string{"-S", "a/b", "a.txt"}, "gzip: suffix contains '/'\n"},
 	}
 
 	for _, test := range tests {
