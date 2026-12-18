@@ -173,7 +173,7 @@ func (p *Prog) readSelectors(ctx context.Context, opts *options) error {
 			return err
 		}
 		for pattern := range strings.SplitSeq(string(data), "\n") {
-			if pattern == "" || strings.HasPrefix(pattern, "#") {
+			if pattern == "" {
 				continue
 			}
 			re, err := glob.Compile(pattern, false)

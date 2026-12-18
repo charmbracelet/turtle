@@ -236,6 +236,16 @@ func TestRunFileSelection(t *testing.T) {
 			want: "dir/a:foo\ndir/c:foo\n",
 		},
 		{
+			name: "exclude-from hash line is a pattern",
+			args: []string{"-r", "--exclude-from=list", "foo", "dir"},
+			files: fsx.MemoryFS{
+				"dir/#hash": {Data: []byte("foo\n")},
+				"dir/a":     {Data: []byte("foo\n")},
+				"list":      {Data: []byte("#hash\n")},
+			},
+			want: "dir/a:foo\n",
+		},
+		{
 			name: "exclude-from before include",
 			args: []string{"-r", "--exclude-from=list", "--include=*.txt", "foo", "dir"},
 			files: fsx.MemoryFS{
