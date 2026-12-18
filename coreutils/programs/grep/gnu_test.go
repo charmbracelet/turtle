@@ -235,6 +235,26 @@ func TestRunFileSelection(t *testing.T) {
 			},
 			want: "dir/a:foo\ndir/c:foo\n",
 		},
+		{
+			name: "exclude-from before include",
+			args: []string{"-r", "--exclude-from=list", "--include=*.txt", "foo", "dir"},
+			files: fsx.MemoryFS{
+				"dir/a.txt": {Data: []byte("foo\n")},
+				"dir/b.log": {Data: []byte("foo\n")},
+				"list":      {Data: []byte("*.txt\n")},
+			},
+			want: "dir/a.txt:foo\ndir/b.log:foo\n",
+		},
+		{
+			name: "include before exclude-from",
+			args: []string{"-r", "--include=*.txt", "--exclude-from=list", "foo", "dir"},
+			files: fsx.MemoryFS{
+				"dir/a.txt": {Data: []byte("foo\n")},
+				"dir/b.log": {Data: []byte("foo\n")},
+				"list":      {Data: []byte("*.txt\n")},
+			},
+			wantCode: 1,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

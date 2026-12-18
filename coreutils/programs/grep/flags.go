@@ -336,7 +336,7 @@ func parseFlags(args []string) (options, []string, error) {
 			}
 			opts.excludeDirs = append(opts.excludeDirs, re)
 		case optExcludeFrom:
-			opts.excludeFiles = append(opts.excludeFiles, value)
+			opts.selectors = append(opts.selectors, selector{file: value, fromFile: true})
 		case optGroupSep:
 			opts.groupSep = value
 		case optInclude:

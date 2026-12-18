@@ -63,9 +63,8 @@ type options struct {
 	// 'H' follow the command-line ones only, 'L' follows every one.
 	follow byte
 
-	selectors    []selector       // --include and --exclude, in the order given
-	excludeFiles []string         // --exclude-from
-	excludeDirs  []*regexp.Regexp // --exclude-dir globs
+	selectors   []selector       // --include, --exclude and --exclude-from, in order
+	excludeDirs []*regexp.Regexp // --exclude-dir globs
 
 	// color tells when the output is colored: 0 and 'n' never, 'a' when
 	// the standard output is a terminal, 'y' always.
@@ -148,10 +147,13 @@ func matchesAny(name string, depth int, res []*regexp.Regexp) bool {
 	return false
 }
 
-// selector is one --include or --exclude option, in the order given.
+// selector is one --include, --exclude or --exclude-from option, in the
+// order given.
 type selector struct {
-	re      *regexp.Regexp
-	include bool
+	re       *regexp.Regexp
+	include  bool
+	file     string // the --exclude-from file to expand
+	fromFile bool
 }
 
 // matches reports whether the selector matches a file: at its base name
