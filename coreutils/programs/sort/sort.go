@@ -391,10 +391,16 @@ func parseFlags(args []string) (options, []string, error) {
 		case 's':
 			opts.stable = true
 		case 't':
-			if len(value) != 1 {
-				return errors.New("the separator must be a single character")
+			// \0 names the NUL byte, which an argument cannot carry.
+			switch value {
+			case `\0`:
+				opts.sep = 0
+			default:
+				if len(value) != 1 {
+					return errors.New("the separator must be a single character")
+				}
+				opts.sep = int(value[0])
 			}
-			opts.sep = int(value[0])
 		case 'u':
 			opts.unique = true
 		case 'V':

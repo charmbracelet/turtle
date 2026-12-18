@@ -618,6 +618,18 @@ func TestRunKeys(t *testing.T) {
 			Want:  ":b\na:\n",
 		},
 		{
+			Name:  "a NUL field separator",
+			Stdin: strings.NewReader("b\x00z\nc\x00a\n"),
+			Args:  []string{"-t", `\0`, "-k", "2"},
+			Want:  "c\x00a\nb\x00z\n",
+		},
+		{
+			Name:  "empty fields with a NUL separator",
+			Stdin: strings.NewReader("a\x00\n\x00b\n"),
+			Args:  []string{"-t", `\0`, "-k", "1,1"},
+			Want:  "\x00b\na\x00\n",
+		},
+		{
 			Name:  "a key past the end of the line is empty",
 			Stdin: strings.NewReader("b 1\na\n"),
 			Args:  []string{"-k", "2"},
@@ -852,6 +864,11 @@ func TestRunCheck(t *testing.T) {
 			Args:     []string{"-c", "-n"},
 			WantErr:  "sort: -:2: disorder: 2\n",
 			WantExit: 1,
+		},
+		{
+			Name:  "a check with a NUL field separator",
+			Stdin: strings.NewReader("b\x00a\nb\x00c\n"),
+			Args:  []string{"-t", `\0`, "-c", "-k", "2"},
 		},
 		{
 			Name:     "a duplicate key is a disorder with u",
