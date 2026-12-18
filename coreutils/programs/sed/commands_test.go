@@ -69,6 +69,12 @@ func TestRunTextCommands(t *testing.T) {
 			Want:  "1\nX\n4\n",
 		},
 		{
+			Name:  "c writes the text when $ closes a range on its own line",
+			Stdin: strings.NewReader("1\n2\n3\n"),
+			Args:  []string{"$,$c\\\nX"},
+			Want:  "1\n2\nX\n",
+		},
+		{
 			Name:  "c writes the text on every line a negated range selects",
 			Stdin: strings.NewReader("1\n2\n3\n4\n"),
 			Args:  []string{`2,3!c\X`},

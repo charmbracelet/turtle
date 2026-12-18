@@ -754,6 +754,30 @@ func TestRunAddresses(t *testing.T) {
 			Want:  "1\n2\n",
 		},
 		{
+			Name:  "a quiet print range ends N lines after a pattern",
+			Stdin: strings.NewReader("a\nb\nc\nd\ne\n"),
+			Args:  []string{"-n", "/b/,+1p"},
+			Want:  "b\nc\n",
+		},
+		{
+			Name:  "a quiet print range ends at the next multiple of N",
+			Stdin: strings.NewReader("a\nb\nc\nd\ne\n"),
+			Args:  []string{"-n", "/b/,~4p"},
+			Want:  "b\nc\nd\n",
+		},
+		{
+			Name:  "a +N range starts over after it closes",
+			Stdin: strings.NewReader("a\nb\nc\nd\ne\nf\ng\n"),
+			Args:  []string{"-n", "/b/,+1p;/e/,+1p"},
+			Want:  "b\nc\ne\nf\n",
+		},
+		{
+			Name:  "a ~N range starts over after it closes",
+			Stdin: strings.NewReader("a\nb\nc\nd\ne\nf\ng\n"),
+			Args:  []string{"-n", "/b/,~3p;/e/,~6p"},
+			Want:  "b\nc\ne\nf\n",
+		},
+		{
 			Name:  "a zero range ends on its first line when it matches",
 			Stdin: strings.NewReader("x\ny\nx\n"),
 			Args:  []string{"0,/x/d"},

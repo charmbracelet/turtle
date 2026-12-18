@@ -640,7 +640,7 @@ func (r *runner) selected(c *command) bool {
 				c.endLine = (r.lineNum/c.a2.mod + 1) * c.a2.mod
 			}
 			if c.a1.zero || c.a2.rel > 0 || c.a2.mod > 0 ||
-				(c.a2.re == nil && !c.a2.last && r.lineNum >= c.a2.line) {
+				(c.a2.re == nil && (c.a2.last || r.lineNum >= c.a2.line)) {
 				if r.matchesEnd(c) {
 					c.inRange = false
 					c.rangeEnd = true
