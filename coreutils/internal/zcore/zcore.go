@@ -277,7 +277,7 @@ func (r *run) stdio(ctx context.Context) error {
 	}
 
 	if !r.opts.Decompress && !r.opts.Test {
-		n, err := r.compress(ctx, r.stdout(), r.rt.Stdin, "", time.Time{})
+		n, err := r.compress(ctx, r.stdout(), r.rt.Stdin, "", r.stdinMtime())
 		if err != nil {
 			return r.streamError(ctx, "", err)
 		}
@@ -295,6 +295,20 @@ func (r *run) stdio(ctx context.Context) error {
 		return r.streamError(ctx, "", err)
 	}
 	return nil
+}
+
+// stdinMtime returns the modification time of the standard input when it is a
+// regular file, so compressed stdin keeps its timestamp as GNU gzip does.
+func (r *run) stdinMtime() time.Time {
+	f, ok := r.rt.Stdin.(interface{ Stat() (fs.FileInfo, error) })
+	if !ok {
+		return time.Time{}
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return time.Time{}
+	}
+	return fi.ModTime()
 }
 
 // fileToStdout writes a file operand to the standard output, compressing it.
@@ -397,7 +411,7 @@ func (r *run) compressFile(ctx context.Context, operand string) {
 		return
 	}
 
-	r.copyAttrs(out, fi)
+	r.copyAttrs(out, fi, fi.ModTime())
 	if !r.opts.Keep {
 		if err := r.rt.FS.Remove(name); err != nil {
 			if !r.opts.Force {
@@ -443,6 +457,7 @@ func (r *run) decompressFile(ctx context.Context, operand string) {
 		}
 		return
 	}
+	mtime := fi.ModTime()
 	if r.opts.StoreName {
 		if err := src.open(); err != nil {
 			r.fail(operand, decodeError(err))
@@ -454,6 +469,9 @@ func (r *run) decompressFile(ctx context.Context, operand string) {
 				return
 			}
 			out = path.Join(path.Dir(in), src.storedName)
+		}
+		if !src.storedMod.IsZero() {
+			mtime = src.storedMod
 		}
 	}
 	if err := checkName(out); err != nil {
@@ -487,7 +505,7 @@ func (r *run) decompressFile(ctx context.Context, operand string) {
 		return
 	}
 
-	r.copyAttrs(out, fi)
+	r.copyAttrs(out, fi, mtime)
 	if !r.opts.Keep {
 		if err := r.rt.FS.Remove(r.slash(in)); err != nil {
 			if !r.opts.Force {
@@ -520,8 +538,8 @@ func (r *run) decompressNames(operand string) (in, out string, err error) {
 }
 
 // compress writes the compressed form of src into dst, returning how many
-// compressed bytes were written. The name and modification time are stored
-// unless -n is given, and when there is no file to name.
+// compressed bytes were written. Unless -n is given, the modification time is
+// stored, and the name too when one is given and fits in the header.
 func (r *run) compress(ctx context.Context, dst io.Writer, src io.Reader, name string, mtime time.Time) (int64, error) {
 	counter := &countingWriter{w: dst}
 	// flate writes in small pieces, so they're gathered before reaching dst.
@@ -530,8 +548,10 @@ func (r *run) compress(ctx context.Context, dst io.Writer, src io.Reader, name s
 	if err != nil {
 		return 0, err
 	}
-	if !r.opts.NoName && storeName(name) {
-		writer.Name = name
+	if !r.opts.NoName {
+		if storeName(name) {
+			writer.Name = name
+		}
 		writer.ModTime = mtime
 	}
 	_, err = copyCtx(ctx, writer, src)
@@ -544,18 +564,18 @@ func (r *run) compress(ctx context.Context, dst io.Writer, src io.Reader, name s
 	return counter.n, err
 }
 
-// copyAttrs gives the file at operand the mode, times and owner of fi, which
-// the specifications ask for when the process has enough privileges to do it.
-// Failures are ignored: they usually mean the file system doesn't support the
-// operation.
-func (r *run) copyAttrs(operand string, fi fs.FileInfo) {
+// copyAttrs gives the file at operand the mode, access time and owner of fi,
+// and the modification time mtime, which the specifications ask for when the
+// process has enough privileges to do it. Failures are ignored: they usually
+// mean the file system doesn't support the operation.
+func (r *run) copyAttrs(operand string, fi fs.FileInfo, mtime time.Time) {
 	name := r.slash(operand)
 	_ = r.rt.FS.Chmod(name, fi.Mode())
 	atime, ok := fsx.Atime(fi)
 	if !ok {
 		atime = fi.ModTime()
 	}
-	_ = r.rt.FS.Chtimes(name, atime, fi.ModTime())
+	_ = r.rt.FS.Chtimes(name, atime, mtime)
 	if uid, gid, ok := fsx.Owner(fi); ok {
 		if chownFS, ok := r.rt.FS.(fsx.ChownFS); ok {
 			_ = chownFS.Chown(name, uid, gid)
