@@ -7,8 +7,8 @@
 //
 // A word is a non-zero-length string of characters delimited by ASCII white
 // space (space, tab, newline, vertical tab, form feed and carriage return).
-// The -m option counts characters decoded as UTF-8, with each byte that is
-// not part of a valid encoding counted as a single character.
+// The -m option counts characters decoded as UTF-8, ignoring bytes that are
+// not part of a valid encoding, as GNU wc does.
 //
 // The -c and -m options don't undo each other, following the GNU manual, so
 // both the character and the byte counts are written when both are given.
@@ -398,17 +398,24 @@ var wordByte = func() (t [256]uint8) {
 	return t
 }()
 
-// runeCount is utf8.RuneCount without its copy of p into a string, which
+// runeCount counts the characters of p decoded as UTF-8, skipping encoding
+// errors. It's utf8.RuneCount without its copy of p into a string, which
 // allocates once p holds anything beyond ASCII.
 func runeCount(p []byte) int {
 	n := 0
-	for i := 0; i < len(p); n++ {
+	for i := 0; i < len(p); {
 		if p[i] < utf8.RuneSelf {
 			i++
+			n++
 			continue
 		}
 		_, size := utf8.DecodeRune(p[i:])
+		if size == 1 {
+			i++
+			continue
+		}
 		i += size
+		n++
 	}
 	return n
 }
