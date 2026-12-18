@@ -126,24 +126,50 @@ func (s *scanner) copy(r io.Reader) error {
 	}
 }
 
+// asciiPrint marks the printable ASCII bytes, which are one byte each and
+// need no decoding.
+var asciiPrint = func() (table [256]bool) {
+	for c := ' '; c < 0x7f; c++ {
+		table[c] = true
+	}
+	return table
+}()
+
 // scan scans the complete runes of data, all of it when final, and returns
 // how many bytes it took.
 func (s *scanner) scan(data []byte, final bool) (int, error) {
 	seg := 0 // start in data of the run part not yet written or pending
 	i := 0
 	for i < len(data) {
-		c, size := data[i], 1
-		var printable bool
+		c := data[i]
 		if c < utf8.RuneSelf {
-			printable = c >= ' ' && c < 0x7f
-		} else {
-			if !final && !utf8.FullRune(data[i:]) {
-				break
+			if !asciiPrint[c] {
+				if s.count > 0 {
+					if err := s.end(data[seg:i]); err != nil {
+						return 0, err
+					}
+				}
+				i++
+				continue
 			}
-			var r rune
-			r, size = utf8.DecodeRune(data[i:])
-			printable = r != utf8.RuneError && unicode.IsPrint(r)
+			j := i + 1
+			for j < len(data) && asciiPrint[data[j]] {
+				j++
+			}
+			if s.count == 0 {
+				s.start, seg = s.off+int64(i), i
+			}
+			if err := s.asciiRun(j - i); err != nil {
+				return 0, err
+			}
+			i = j
+			continue
 		}
+		if !final && !utf8.FullRune(data[i:]) {
+			break
+		}
+		r, size := utf8.DecodeRune(data[i:])
+		printable := r != utf8.RuneError && unicode.IsPrint(r)
 		switch {
 		case printable:
 			if s.count == 0 {
@@ -173,6 +199,23 @@ func (s *scanner) scan(data []byte, final bool) (int, error) {
 	}
 	s.off += int64(i)
 	return i, nil
+}
+
+// asciiRun counts n bytes of printable ASCII in the current run, writing the
+// header and held bytes once the run reaches the minimum.
+func (s *scanner) asciiRun(n int) error {
+	was := s.count
+	s.count += n
+	if was < s.opts.minLength && s.count >= s.opts.minLength {
+		if err := s.header(); err != nil {
+			return err
+		}
+		if _, err := s.w.Write(s.pending); err != nil {
+			return err
+		}
+		s.pending = s.pending[:0]
+	}
+	return nil
 }
 
 // spill takes b, the next part of the current run: it's written once the run
