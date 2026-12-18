@@ -462,6 +462,12 @@ func TestRunLineCommands(t *testing.T) {
 			Want:  "\\001\\177$\n",
 		},
 		{
+			Name:  "l writes high bytes in octal",
+			Stdin: strings.NewReader("a\xc3\xa9\x80\xff\n"),
+			Args:  []string{"l;d"},
+			Want:  "a\\303\\251\\200\\377$\n",
+		},
+		{
 			Name:  "l writes the newlines of the pattern space escaped",
 			Stdin: strings.NewReader("a\nb\nc\n"),
 			Args:  []string{"N;l;d"},
@@ -471,13 +477,25 @@ func TestRunLineCommands(t *testing.T) {
 			Name:  "l folds long lines",
 			Stdin: strings.NewReader(strings.Repeat("x", 75) + "\n"),
 			Args:  []string{"l;d"},
-			Want:  strings.Repeat("x", 70) + "\\\n" + strings.Repeat("x", 5) + "$\n",
+			Want:  strings.Repeat("x", 69) + "\\\n" + strings.Repeat("x", 6) + "$\n",
+		},
+		{
+			Name:  "l folds escaped text by its output width",
+			Stdin: strings.NewReader(strings.Repeat("\\", 6) + "\n"),
+			Args:  []string{"l10;d"},
+			Want:  strings.Repeat("\\", 9) + "\n" + strings.Repeat("\\", 4) + "$\n",
 		},
 		{
 			Name:  "l takes a wrap width as its argument",
 			Stdin: strings.NewReader(strings.Repeat("x", 15) + "\n"),
 			Args:  []string{"l10;d"},
-			Want:  strings.Repeat("x", 10) + "\\\n" + strings.Repeat("x", 5) + "$\n",
+			Want:  strings.Repeat("x", 9) + "\\\n" + strings.Repeat("x", 6) + "$\n",
+		},
+		{
+			Name:  "l allows blanks before its width",
+			Stdin: strings.NewReader(strings.Repeat("x", 10) + "\n"),
+			Args:  []string{"l 5;d"},
+			Want:  strings.Repeat("x", 4) + "\\\n" + strings.Repeat("x", 4) + "\\\n" + strings.Repeat("x", 2) + "$\n",
 		},
 		{
 			Name:  "l with a zero width doesn't fold",
@@ -1575,6 +1593,42 @@ func TestRunNullData(t *testing.T) {
 			Args:  []string{"--zero-terminated", "s/a/X/"},
 			Want:  "X\x00b\x00",
 		},
+		{
+			Name:  "-z l ends records and folds with NUL",
+			Stdin: strings.NewReader("abc\x00def\nghi\x00"),
+			Args:  []string{"-z", "-n", "l5;d"},
+			Want:  "abc$\x00def\\\x00\\ngh\\\x00i$\x00",
+		},
+		{
+			Name:  "-z a ends its text with a newline",
+			Stdin: strings.NewReader("abc\x00def\x00"),
+			Args:  []string{"-z", "a X"},
+			Want:  "abc\x00X\ndef\x00X\n",
+		},
+		{
+			Name:  "-z a ends a multiline text with a newline",
+			Stdin: strings.NewReader("abc\x00"),
+			Args:  []string{"-z", "a\\\nX\\\nY"},
+			Want:  "abc\x00X\nY\n",
+		},
+		{
+			Name:  "-z i keeps the NUL terminator",
+			Stdin: strings.NewReader("abc\x00def\x00"),
+			Args:  []string{"-z", "i X"},
+			Want:  "X\x00abc\x00X\x00def\x00",
+		},
+		{
+			Name:  "-z i keeps NUL on a multiline text",
+			Stdin: strings.NewReader("abc\x00"),
+			Args:  []string{"-z", "i\\\nX\\\nY"},
+			Want:  "X\nY\x00abc\x00",
+		},
+		{
+			Name:  "-z c keeps the NUL terminator",
+			Stdin: strings.NewReader("abc\x00def\x00"),
+			Args:  []string{"-z", "c X"},
+			Want:  "X\x00X\x00",
+		},
 	}
 	runCases(t, tests)
 }
@@ -1586,19 +1640,19 @@ func TestRunLineLength(t *testing.T) {
 			Name:  "-l sets the wrap width of l",
 			Stdin: strings.NewReader(long + "\n"),
 			Args:  []string{"-l", "5", "l;d"},
-			Want:  "xxxxx\\\nxxxxx\\\nxx$\n",
+			Want:  "xxxx\\\nxxxx\\\nxxxx$\n",
 		},
 		{
 			Name:  "-l takes an attached width",
 			Stdin: strings.NewReader(long + "\n"),
 			Args:  []string{"-l5", "l;d"},
-			Want:  "xxxxx\\\nxxxxx\\\nxx$\n",
+			Want:  "xxxx\\\nxxxx\\\nxxxx$\n",
 		},
 		{
 			Name:  "the --line-length long form sets the wrap width",
 			Stdin: strings.NewReader(long + "\n"),
 			Args:  []string{"--line-length=5", "l;d"},
-			Want:  "xxxxx\\\nxxxxx\\\nxx$\n",
+			Want:  "xxxx\\\nxxxx\\\nxxxx$\n",
 		},
 		{
 			Name:  "a zero width leaves the output unfolded",
@@ -1610,7 +1664,7 @@ func TestRunLineLength(t *testing.T) {
 			Name:  "the width of the l command wins over -l",
 			Stdin: strings.NewReader(long + "\n"),
 			Args:  []string{"-l", "5", "l10;d"},
-			Want:  "xxxxxxxxxx\\\nxx$\n",
+			Want:  "xxxxxxxxx\\\nxxx$\n",
 		},
 		{
 			Name:     "-l without a value is a usage error",
