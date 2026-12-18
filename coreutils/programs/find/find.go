@@ -301,8 +301,11 @@ func (s *state) out(name string) io.Writer {
 }
 
 // linkTarget returns what a symbolic link points at, or the empty string
-// when it can't be read.
+// when the file isn't seen as a link or the link can't be read.
 func (s *state) linkTarget(f file) string {
+	if f.Type()&fs.ModeSymlink == 0 {
+		return ""
+	}
 	target, err := fs.ReadLink(s.p.FS, f.FSName)
 	if err != nil {
 		return ""
