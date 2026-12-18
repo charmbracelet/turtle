@@ -506,4 +506,26 @@ func TestRunNestedErrors(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("external exec returns 125 on canceled context", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		var out, errBuf bytes.Buffer
+		h := &handler{
+			next: func(ctx context.Context, _ []string) error { return ctx.Err() },
+			hc: interp.HandlerContext{
+				Dir:    t.TempDir(),
+				Stdout: &out,
+				Stderr: &errBuf,
+			},
+		}
+		code, err := h.exec(ctx, turtle.ExecOpts{Name: "/bin/external"})
+		if code != 125 {
+			t.Errorf("code = %d, want 125", code)
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want context.Canceled", err)
+		}
+	})
 }
