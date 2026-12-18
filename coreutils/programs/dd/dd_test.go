@@ -1024,6 +1024,21 @@ func TestRunInvalidOperands(t *testing.T) {
 			WantErr: "dd: warning: '0x' is a zero multiplier; use '00x' if that is intended\ndd: invalid number '0x2'\n",
 		},
 		{
+			Name:    "a number too large",
+			Args:    []string{"ibs=999999999999999999999"},
+			WantErr: "dd: invalid number '999999999999999999999': number too large\n",
+		},
+		{
+			Name:    "a suffix too large",
+			Args:    []string{"ibs=1Z"},
+			WantErr: "dd: invalid number '1Z': number too large\n",
+		},
+		{
+			Name:    "a product too large",
+			Args:    []string{"count=8E"},
+			WantErr: "dd: invalid number '8E': number too large\n",
+		},
+		{
 			Name:    "an invalid count",
 			Args:    []string{"count=x2"},
 			WantErr: "dd: invalid number 'x2'\n",

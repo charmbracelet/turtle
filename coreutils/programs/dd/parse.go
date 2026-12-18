@@ -1,6 +1,7 @@
 package dd
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -9,6 +10,9 @@ import (
 	"charm.land/turtle/coreutils"
 	"charm.land/turtle/coreutils/internal/stdopts"
 )
+
+// errNumberTooLarge marks a size or count that overflows an int64.
+var errNumberTooLarge = errors.New("number too large")
 
 // options holds the operands of one dd invocation, as parsed.
 type options struct {
@@ -158,10 +162,21 @@ func parseStatus(val string) (statusLevel, error) {
 	return level, nil
 }
 
+// numberError reports a parsed size or count that failed with err.
+func numberError(val string, err error) error {
+	if errors.Is(err, errNumberTooLarge) {
+		return fmt.Errorf("invalid number '%s': %v", val, err)
+	}
+	return fmt.Errorf("invalid number '%s'", val)
+}
+
 // setSize parses the value of a block size operand.
 func (op *options) setSize(rt *coreutils.Runtime, name, val string) error {
 	n, _, err := parseExpr(rt, val)
-	if err != nil || n == 0 || n > maxBlock {
+	if err != nil {
+		return numberError(val, err)
+	}
+	if n == 0 || n > maxBlock {
 		return fmt.Errorf("invalid number '%s'", val)
 	}
 	switch name {
@@ -182,7 +197,7 @@ func (op *options) setSize(rt *coreutils.Runtime, name, val string) error {
 func parseCount(rt *coreutils.Runtime, val string) (int64, bool, error) {
 	n, inBytes, err := parseExpr(rt, val)
 	if err != nil {
-		return 0, false, fmt.Errorf("invalid number '%s'", val)
+		return 0, false, numberError(val, err)
 	}
 	return n, inBytes, nil
 }
@@ -305,7 +320,7 @@ func multiplier(suffix string) (int64, bool, error) {
 	mult := int64(1)
 	for range power {
 		if mult > math.MaxInt64/base {
-			return 0, false, fmt.Errorf("suffix too large: '%s'", suffix)
+			return 0, false, errNumberTooLarge
 		}
 		mult *= base
 	}
@@ -332,10 +347,10 @@ func parseExpr(rt *coreutils.Runtime, s string) (int64, bool, error) {
 		}
 		inBytes = inBytes || b
 		if mult > 1 && n > math.MaxInt64/mult {
-			return 0, false, fmt.Errorf("number too large")
+			return 0, false, errNumberTooLarge
 		}
 		if total != 0 && n*mult > math.MaxInt64/total {
-			return 0, false, fmt.Errorf("number too large")
+			return 0, false, errNumberTooLarge
 		}
 		total *= n * mult
 		if !hasX {
@@ -357,7 +372,7 @@ func parsePart(s string) (n, mult int64, inBytes bool, err error) {
 	}
 	n, err = strconv.ParseInt(s[:len(s)-len(digits)], 10, 64)
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("invalid number")
+		return 0, 0, false, errNumberTooLarge
 	}
 	mult, inBytes, err = multiplier(digits)
 	if err != nil {
