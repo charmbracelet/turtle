@@ -35,12 +35,13 @@ func parseExpr(rt *coreutils.Runtime, now time.Time, tokens []string, follow byt
 
 // parser reads the tokens of an expression, one at a time.
 type parser struct {
-	rt     *coreutils.Runtime
-	now    time.Time
-	tokens []string
-	pos    int
-	bre    bool // the regular expressions are basic, from -regextype
-	follow byte // how the reference files are followed, from -H, -L or -P
+	rt       *coreutils.Runtime
+	now      time.Time
+	tokens   []string
+	pos      int
+	bre      bool // the regular expressions are basic, from -regextype
+	follow   byte // how the reference files are followed, from -H, -L or -P
+	daystart bool // -daystart was seen earlier in the expression
 }
 
 // peek returns the current token without consuming it.
@@ -224,6 +225,7 @@ func (p *parser) parsePrimary() (expr, error) {
 	case "-depth", "-d":
 		return depthExpr{}, nil
 	case "-daystart":
+		p.daystart = true
 		return daystartExpr{}, nil
 	case "-follow":
 		return followExpr{}, nil
@@ -299,7 +301,7 @@ func (p *parser) parsePrimary() (expr, error) {
 	case "-samefile":
 		return p.parseSamefile()
 	case "-used":
-		return p.parseNumPrimary(tok, func(n num) expr { return usedExpr{n: n} })
+		return p.parseUsed()
 	case "-exec":
 		return p.parseExec(false, false)
 	case "-execdir":
@@ -534,7 +536,7 @@ func (p *parser) parseSize() (expr, error) {
 }
 
 // parseTime parses the -atime, -ctime, -mtime, -amin, -cmin and -mmin
-// primaries.
+// primaries, whose boundaries GNU computes when the expression is read.
 func (p *parser) parseTime(name string) (expr, error) {
 	arg, err := p.arg(name)
 	if err != nil {
@@ -544,11 +546,52 @@ func (p *parser) parseTime(name string) (expr, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid argument '%s' to %s", arg, name)
 	}
-	seconds := int64(86400)
+	unit := 24 * time.Hour
+	origin := p.dayOrigin()
 	if strings.HasSuffix(name, "min") {
-		seconds = 60
+		unit = time.Minute
+		origin = origin.Add(24 * time.Hour)
+	} else if n.minus {
+		origin = origin.Add(unit - time.Second)
 	}
-	return timeExpr{n: n, which: name[1], seconds: seconds}, nil
+	return timeExpr{which: name[1], when: timeWindow(n, origin, unit)}, nil
+}
+
+// parseUsed parses the -used primary, which measures days from ctime.
+func (p *parser) parseUsed() (expr, error) {
+	arg, err := p.arg("-used")
+	if err != nil {
+		return nil, err
+	}
+	n, err := parseNum(arg)
+	if err != nil {
+		return nil, fmt.Errorf("invalid argument '%s' to -used", arg)
+	}
+	return usedExpr{when: timeWindow(n, time.Unix(0, 0), 24*time.Hour)}, nil
+}
+
+// dayOrigin returns the origin GNU measures day tests from: local midnight
+// with -daystart, or 24 hours ago otherwise.
+func (p *parser) dayOrigin() time.Time {
+	if !p.daystart {
+		return p.now.Add(-24 * time.Hour)
+	}
+	n := p.now.Local()
+	return time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, n.Location())
+}
+
+// timeWindow returns the test of a time n units from origin as GNU find
+// builds it, with the comparison sense reversed for '+' and '-'.
+func timeWindow(n num, origin time.Time, unit time.Duration) timeMatch {
+	ref := origin.Add(-time.Duration(n.n) * unit)
+	switch {
+	case n.plus:
+		return timeMatch{reftime: ref, op: '<'}
+	case n.minus:
+		return timeMatch{reftime: ref, op: '>'}
+	default:
+		return timeMatch{reftime: ref, op: '=', window: unit}
+	}
 }
 
 // parseNewerXY parses the -newerXY primary, where X selects the time of the
@@ -691,8 +734,6 @@ func scanExpr(e expr, opts *options) (action bool, execs []*execExpr, outFiles [
 			opts.maxDepth = t.n
 		case minDepthExpr:
 			opts.minDepth = t.n
-		case daystartExpr:
-			opts.daystart = true
 		case followExpr:
 			opts.follow = 'L'
 		case ignoreRaceExpr:

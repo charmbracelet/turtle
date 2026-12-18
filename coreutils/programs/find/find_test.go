@@ -547,7 +547,7 @@ func TestRunSize(t *testing.T) {
 
 func TestRunTimes(t *testing.T) {
 	files := fsx.MemoryFS{
-		"a": {ModTime: testNow.Add(-48 * time.Hour)},
+		"a": {ModTime: testNow.Add(-48*time.Hour - time.Second)},
 		"b": {ModTime: testNow.Add(-12 * time.Hour)},
 	}
 	tests := []struct {
