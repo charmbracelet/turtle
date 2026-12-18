@@ -264,7 +264,7 @@ func TestRunWords(t *testing.T) {
 }
 
 func TestSpaceBytes(t *testing.T) {
-	for b := 0; b < 256; b++ {
+	for b := range 256 {
 		repeated := uint64(b) * 0x0101010101010101
 		want := uint64(0)
 		if isSpace(byte(b)) {
