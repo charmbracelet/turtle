@@ -610,6 +610,40 @@ func TestGunzipSuffixes(t *testing.T) {
 		}
 	})
 
+	t.Run("-N restores the stored modification time", func(t *testing.T) {
+		later := mtime.Add(24 * time.Hour)
+		tests := []struct {
+			name           string
+			args           []string
+			storedName     string
+			storedTime     time.Time
+			compressedTime time.Time
+			out            string
+			wantTime       time.Time
+		}{
+			{"stored name and time", []string{"-N"}, "named.txt", mtime, later, "named.txt", mtime},
+			{"stored name with zero time", []string{"-N"}, "named.txt", time.Time{}, later, "named.txt", later},
+			{"stored time without a name", []string{"-N"}, "", mtime, later, "a", mtime},
+			{"default keeps the compressed time", nil, "named.txt", mtime, later, "a", later},
+		}
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				fsys := fsx.MemoryFS{
+					"a.gz": {Data: []byte(gz(t, test.storedName, test.storedTime, "alpha\n")), Mode: 0o644, ModTime: test.compressedTime},
+				}
+				res, fsys := run(t, Gunzip, fsys, nil, nil, append(test.args, "a.gz")...)
+
+				if res.exit != 0 {
+					t.Errorf("exit = %d, want 0 (%s)", res.exit, res.stderr)
+				}
+				wantData(t, fsys, map[string]string{test.out: "alpha\n"}, "a.gz")
+				if file := fsys[test.out]; file != nil && !file.ModTime.Equal(test.wantTime) {
+					t.Errorf("ModTime = %v, want %v", file.ModTime, test.wantTime)
+				}
+			})
+		}
+	})
+
 	t.Run("-N refuses a stored name equal to the compressed input", func(t *testing.T) {
 		fsys := fsx.MemoryFS{"a.gz": {Data: []byte(gz(t, "a.gz", mtime, "alpha\n")), Mode: 0o644}}
 

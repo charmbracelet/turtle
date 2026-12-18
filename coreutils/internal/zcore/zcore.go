@@ -396,7 +396,7 @@ func (r *run) compressFile(ctx context.Context, operand string) {
 		return
 	}
 
-	r.copyAttrs(out, fi)
+	r.copyAttrs(out, fi, fi.ModTime())
 	if !r.opts.Keep {
 		if err := r.rt.FS.Remove(name); err != nil {
 			if !r.opts.Force {
@@ -442,6 +442,7 @@ func (r *run) decompressFile(ctx context.Context, operand string) {
 		}
 		return
 	}
+	mtime := fi.ModTime()
 	if r.opts.StoreName {
 		if err := src.open(); err != nil {
 			r.fail(operand, decodeError(err))
@@ -453,6 +454,9 @@ func (r *run) decompressFile(ctx context.Context, operand string) {
 				return
 			}
 			out = path.Join(path.Dir(in), src.storedName)
+		}
+		if !src.storedMod.IsZero() {
+			mtime = src.storedMod
 		}
 	}
 	if err := checkName(out); err != nil {
@@ -486,7 +490,7 @@ func (r *run) decompressFile(ctx context.Context, operand string) {
 		return
 	}
 
-	r.copyAttrs(out, fi)
+	r.copyAttrs(out, fi, mtime)
 	if !r.opts.Keep {
 		if err := r.rt.FS.Remove(r.slash(in)); err != nil {
 			if !r.opts.Force {
@@ -543,18 +547,18 @@ func (r *run) compress(ctx context.Context, dst io.Writer, src io.Reader, name s
 	return counter.n, err
 }
 
-// copyAttrs gives the file at operand the mode, times and owner of fi, which
-// the specifications ask for when the process has enough privileges to do it.
-// Failures are ignored: they usually mean the file system doesn't support the
-// operation.
-func (r *run) copyAttrs(operand string, fi fs.FileInfo) {
+// copyAttrs gives the file at operand the mode, access time and owner of fi,
+// and the modification time mtime, which the specifications ask for when the
+// process has enough privileges to do it. Failures are ignored: they usually
+// mean the file system doesn't support the operation.
+func (r *run) copyAttrs(operand string, fi fs.FileInfo, mtime time.Time) {
 	name := r.slash(operand)
 	_ = r.rt.FS.Chmod(name, fi.Mode())
 	atime, ok := fsx.Atime(fi)
 	if !ok {
 		atime = fi.ModTime()
 	}
-	_ = r.rt.FS.Chtimes(name, atime, fi.ModTime())
+	_ = r.rt.FS.Chtimes(name, atime, mtime)
 	if uid, gid, ok := fsx.Owner(fi); ok {
 		if chownFS, ok := r.rt.FS.(fsx.ChownFS); ok {
 			_ = chownFS.Chown(name, uid, gid)
