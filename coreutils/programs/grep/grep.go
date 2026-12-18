@@ -9,6 +9,7 @@ import (
 
 	"charm.land/turtle/coreutils"
 
+	"charm.land/turtle/coreutils/internal/glob"
 	"charm.land/turtle/coreutils/internal/input"
 	"charm.land/turtle/coreutils/internal/output"
 	"charm.land/turtle/coreutils/internal/patherr"
@@ -155,23 +156,34 @@ func (p *Prog) reportAccess(label string, err error, opts options) {
 	}
 }
 
-// readSelectors reads the patterns of the --exclude-from options, which are
-// skipped like the files they come from.
+// readSelectors expands the --exclude-from options into selectors at the
+// positions they were given.
 func (p *Prog) readSelectors(ctx context.Context, opts *options) error {
-	for _, name := range opts.excludeFiles {
+	selectors := make([]selector, 0, len(opts.selectors))
+	for _, sel := range opts.selectors {
+		if !sel.fromFile {
+			selectors = append(selectors, sel)
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		data, err := p.readPatternFile(ctx, name)
+		data, err := p.readPatternFile(ctx, sel.file)
 		if err != nil {
 			return err
 		}
 		for pattern := range strings.SplitSeq(string(data), "\n") {
-			if pattern != "" && !strings.HasPrefix(pattern, "#") {
-				opts.addSelector(pattern, false)
+			if pattern == "" {
+				continue
 			}
+			re, err := glob.Compile(pattern, false)
+			if err != nil {
+				continue
+			}
+			selectors = append(selectors, selector{re: re})
 		}
 	}
+	opts.selectors = selectors
 	return nil
 }
 
@@ -241,7 +253,7 @@ func splitPatterns(list string) []string {
 // the label of the standard input.
 func fileLabel(in input.Input, opts options) string {
 	if in.Stdin {
-		if opts.label != "" {
+		if opts.labelSet {
 			return opts.label
 		}
 		return "(standard input)"

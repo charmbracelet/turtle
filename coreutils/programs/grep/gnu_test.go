@@ -235,6 +235,36 @@ func TestRunFileSelection(t *testing.T) {
 			},
 			want: "dir/a:foo\ndir/c:foo\n",
 		},
+		{
+			name: "exclude-from hash line is a pattern",
+			args: []string{"-r", "--exclude-from=list", "foo", "dir"},
+			files: fsx.MemoryFS{
+				"dir/#hash": {Data: []byte("foo\n")},
+				"dir/a":     {Data: []byte("foo\n")},
+				"list":      {Data: []byte("#hash\n")},
+			},
+			want: "dir/a:foo\n",
+		},
+		{
+			name: "exclude-from before include",
+			args: []string{"-r", "--exclude-from=list", "--include=*.txt", "foo", "dir"},
+			files: fsx.MemoryFS{
+				"dir/a.txt": {Data: []byte("foo\n")},
+				"dir/b.log": {Data: []byte("foo\n")},
+				"list":      {Data: []byte("*.txt\n")},
+			},
+			want: "dir/a.txt:foo\ndir/b.log:foo\n",
+		},
+		{
+			name: "include before exclude-from",
+			args: []string{"-r", "--include=*.txt", "--exclude-from=list", "foo", "dir"},
+			files: fsx.MemoryFS{
+				"dir/a.txt": {Data: []byte("foo\n")},
+				"dir/b.log": {Data: []byte("foo\n")},
+				"list":      {Data: []byte("*.txt\n")},
+			},
+			wantCode: 1,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -510,6 +540,30 @@ func TestRunPrefixes(t *testing.T) {
 			want:  "x.c:foo\n",
 		},
 		{
+			name:  "empty label of the standard input",
+			args:  []string{"-H", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  ":foo\n",
+		},
+		{
+			name:  "empty label with file names",
+			args:  []string{"-l", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "\n",
+		},
+		{
+			name:  "empty label with counts",
+			args:  []string{"-c", "-H", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  ":1\n",
+		},
+		{
+			name:  "empty label with a NUL separator",
+			args:  []string{"-H", "-Z", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "\x00foo\n",
+		},
+		{
 			name:  "initial tab",
 			args:  []string{"-n", "-T", "foo", "a"},
 			files: fsx.MemoryFS{"a": {Data: []byte("foo\n")}},
@@ -523,11 +577,17 @@ func TestRunPrefixes(t *testing.T) {
 		},
 		{
 			// The numbers of an input of unknown size, like the standard
-			// input, take the widest width, like GNU grep does.
+			// input, take GNU grep's 19 digit width.
 			name:  "initial tab on the standard input",
 			args:  []string{"-n", "-T", "foo"},
 			stdin: bytes.NewBufferString("foo\n"),
-			want:  "                   1:\tfoo\n",
+			want:  "                  1:\tfoo\n",
+		},
+		{
+			name:  "initial tab byte offset on the standard input",
+			args:  []string{"-b", "-T", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "                  0:\tfoo\n",
 		},
 		{
 			name:  "field order whatever the option order",
@@ -1054,6 +1114,31 @@ func TestRunColor(t *testing.T) {
 			want: "\x1b[35m\x1b[Ka\x1b[m\x1b[K" + "\x1b[36m\x1b[K:\x1b[m\x1b[K" +
 				"\x1b[32m\x1b[K1\x1b[m\x1b[K" + "\x1b[36m\x1b[K:\x1b[m\x1b[K" +
 				"\x1b[01;31m\x1b[Kfoo\x1b[m\x1b[K" + "\n",
+		},
+		{
+			name:  "empty label keeps its color span",
+			args:  []string{"--color=always", "-H", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want: "\x1b[35m\x1b[K\x1b[m\x1b[K" + "\x1b[36m\x1b[K:\x1b[m\x1b[K" +
+				"\x1b[01;31m\x1b[Kfoo\x1b[m\x1b[K" + "\n",
+		},
+		{
+			name:  "empty label keeps its color span with file names",
+			args:  []string{"--color=always", "-l", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "\x1b[35m\x1b[K\x1b[m\x1b[K\n",
+		},
+		{
+			name:  "empty label keeps its color span with counts",
+			args:  []string{"--color=always", "-c", "-H", "--label=", "foo"},
+			stdin: bytes.NewBufferString("foo\n"),
+			want:  "\x1b[35m\x1b[K\x1b[m\x1b[K" + "\x1b[36m\x1b[K:\x1b[m\x1b[K1\n",
+		},
+		{
+			name:  "NUL file separator is not colored",
+			args:  []string{"--color=always", "-H", "-Z", "foo", "a"},
+			files: fsx.MemoryFS{"a": {Data: []byte("foo\n")}},
+			want:  "\x1b[35m\x1b[Ka\x1b[m\x1b[K\x00" + "\x1b[01;31m\x1b[Kfoo\x1b[m\x1b[K\n",
 		},
 		{
 			name:  "matches of inverted leading context",

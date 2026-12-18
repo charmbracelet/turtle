@@ -55,7 +55,7 @@ func newFilePrinter(p *Prog, m *matcher, in searchInput, opts options, multiple 
 				size /= 10
 			}
 		} else {
-			w.numWidth = 20
+			w.numWidth = 19
 		}
 	}
 	return w
@@ -239,7 +239,11 @@ func (w *filePrinter) numField(b *bytes.Buffer, n int64, which, sep byte) {
 
 // field writes one prefix field, with the separator that follows it.
 func (w *filePrinter) field(b *bytes.Buffer, text string, which, sep byte) {
-	b.WriteString(w.col.colorize(w.col.fieldColor(which), text))
+	b.WriteString(w.col.fieldText(which, text))
+	if sep == 0 {
+		b.WriteByte(0)
+		return
+	}
 	b.WriteString(w.col.sepColor(string(sep)))
 }
 
@@ -300,7 +304,7 @@ func (p *Prog) printName(name string, opts options, col *colors) {
 	if opts.nullName {
 		eol = "\x00"
 	}
-	p.printSummary(col.colorize(col.fieldColor('f'), name) + eol)
+	p.printSummary(col.fieldText('f', name) + eol)
 }
 
 // printSummary writes the line summing up an input, ignoring the write

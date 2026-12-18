@@ -24,7 +24,7 @@ type searchInput struct {
 // label returns the name of the input as the output writes it.
 func (in searchInput) label(opts options) string {
 	if in.stdin {
-		if opts.label != "" {
+		if opts.labelSet {
 			return opts.label
 		}
 		return "(standard input)"
@@ -261,13 +261,13 @@ func (s *searcher) binaryLine(data []byte) {
 func (s *searcher) finish() {
 	switch s.opts.output {
 	case 'c':
-		sep := ":"
+		sep := s.col.sepColor(":")
 		if s.opts.nullName {
 			sep = "\x00"
 		}
 		prefix := ""
 		if s.w.multi {
-			prefix = s.col.colorize(s.col.fieldColor('f'), s.in.label(s.opts)) + sep
+			prefix = s.col.fieldText('f', s.in.label(s.opts)) + sep
 		}
 		s.p.printSummary(prefix + strconv.FormatInt(s.count, 10) + "\n")
 	case 'L':

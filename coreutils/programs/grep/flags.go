@@ -336,13 +336,13 @@ func parseFlags(args []string) (options, []string, error) {
 			}
 			opts.excludeDirs = append(opts.excludeDirs, re)
 		case optExcludeFrom:
-			opts.excludeFiles = append(opts.excludeFiles, value)
+			opts.selectors = append(opts.selectors, selector{file: value, fromFile: true})
 		case optGroupSep:
 			opts.groupSep = value
 		case optInclude:
 			return opts.addSelector(value, true)
 		case optLabel:
-			opts.label = value
+			opts.label, opts.labelSet = value, true
 		case optLineBuffered:
 			opts.lineBuffered = true
 		case optMmap:
