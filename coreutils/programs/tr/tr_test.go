@@ -147,6 +147,12 @@ func TestRunTranslate(t *testing.T) {
 			Want:  "xy",
 		},
 		{
+			Name:  "empty operands leave the input unchanged",
+			Stdin: strings.NewReader("abc"),
+			Args:  []string{"", ""},
+			Want:  "abc",
+		},
+		{
 			Name:  "the end of options",
 			Stdin: strings.NewReader("-a"),
 			Args:  []string{"--", "-a", "b"},
@@ -398,6 +404,24 @@ func TestRunTruncate(t *testing.T) {
 			Want:  "aabbc",
 		},
 		{
+			Name:  "a long truncate option leaves the input unchanged",
+			Stdin: strings.NewReader("abcdef"),
+			Args:  []string{"--truncate-set1", "a-z", ""},
+			Want:  "abcdef",
+		},
+		{
+			Name:  "empty string1 and string2 leave the input unchanged",
+			Stdin: strings.NewReader("abc"),
+			Args:  []string{"-t", "", ""},
+			Want:  "abc",
+		},
+		{
+			Name:  "invalid bytes with an empty string2 are kept",
+			Stdin: strings.NewReader("a\xffb"),
+			Args:  []string{"-t", "a", ""},
+			Want:  "a\xffb",
+		},
+		{
 			Name:  "the complement is truncated after being expanded",
 			Stdin: strings.NewReader("\x00\x01\x02a"),
 			Args:  []string{"-ct", "a", "xy"},
@@ -527,7 +551,13 @@ func TestRunErrors(t *testing.T) {
 		{
 			Name:     "an empty string2",
 			Args:     []string{"a", ""},
-			WantErr:  "tr: when translating, string2 must be non-empty\nTry 'tr --help' for more information.\n",
+			WantErr:  "tr: when not truncating set1, string2 must be non-empty\nTry 'tr --help' for more information.\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "an empty string2 with squeezing",
+			Args:     []string{"-s", "a", ""},
+			WantErr:  "tr: when not truncating set1, string2 must be non-empty\nTry 'tr --help' for more information.\n",
 			WantExit: 1,
 		},
 	}
