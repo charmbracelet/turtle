@@ -25,6 +25,7 @@ package wc
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -385,27 +386,48 @@ func (s *scanner) feed(p []byte) {
 	}
 }
 
+// highBits and lowBits are the repeating byte masks of the word scan.
+const (
+	highBits uint64 = 0x8080808080808080
+	lowBits  uint64 = 0x7f7f7f7f7f7f7f7f
+)
+
 // words counts the starts of words in p: a byte that isn't white space
 // following one that is.
 func (s *scanner) words(p []byte) {
-	var in, words uint8
-	if s.inWord {
-		in = 1
+	prev := uint64(0)
+	if !s.inWord {
+		prev = 0x80
 	}
 	n := s.c.words
-	for len(p) > 0 {
-		chunk := p[:min(len(p), 255)]
-		p = p[len(chunk):]
-		words = 0
-		for _, b := range chunk {
-			w := wordByte[b]
-			words += w &^ in
-			in = w
+	for len(p) >= 8 {
+		space := spaceBytes(binary.LittleEndian.Uint64(p))
+		word := ^space & highBits
+		starts := word & ((space << 8) | prev)
+		n += int((starts >> 7) * 0x0101010101010101 >> 56)
+		prev = (space >> 56) & 0x80
+		p = p[8:]
+	}
+	in := prev == 0
+	for _, b := range p {
+		w := wordByte[b] == 1
+		if w && !in {
+			n++
 		}
-		n += int(words)
+		in = w
 	}
 	s.c.words = n
-	s.inWord = in == 1
+	s.inWord = in
+}
+
+// spaceBytes marks with its high bit each byte of w that is ASCII white
+// space, leaving non-ASCII bytes unmarked.
+func spaceBytes(w uint64) uint64 {
+	lo := w & lowBits
+	inRange := ((lo | highBits) - 0x0909090909090909) &
+		^((lo | highBits) - 0x0e0e0e0e0e0e0e0e) & highBits
+	eqSpace := ^(((lo ^ 0x2020202020202020) | highBits) - 0x0101010101010101) & highBits
+	return (inRange | eqSpace) & ^w & highBits
 }
 
 // wordByte maps each byte to 1 when it can be part of a word, and to 0 when
