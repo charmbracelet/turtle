@@ -988,7 +988,25 @@ func TestRunOtherGNUOptions(t *testing.T) {
 		},
 		{
 			name:  "G selects basic expressions",
-			args:  []string{"-E", "-G", `\(a\)`},
+			args:  []string{"-G", `\(a\)`},
+			stdin: bytes.NewBufferString("a\n"),
+			want:  "a\n",
+		},
+		{
+			name:     "F and G conflict",
+			args:     []string{"-F", "-G", "foo"},
+			wantErr:  "grep: conflicting matchers specified\nTry 'grep --help' for more information.\n",
+			wantCode: 2,
+		},
+		{
+			name:     "G and E conflict",
+			args:     []string{"-G", "-E", "foo"},
+			wantErr:  "grep: conflicting matchers specified\nTry 'grep --help' for more information.\n",
+			wantCode: 2,
+		},
+		{
+			name:  "the same matcher repeated",
+			args:  []string{"-E", "-E", "a"},
 			stdin: bytes.NewBufferString("a\n"),
 			want:  "a\n",
 		},

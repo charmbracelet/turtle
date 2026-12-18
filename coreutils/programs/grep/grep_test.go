@@ -165,10 +165,10 @@ func TestRunOptionE(t *testing.T) {
 			wantCode: 2,
 		},
 		{
-			name:  "last mode wins",
-			args:  []string{"-E", "-F", "a|b"},
-			stdin: bytes.NewBufferString("a|b\nab\n"),
-			want:  "a|b\n",
+			name:     "conflicting mode is rejected",
+			args:     []string{"-E", "-F", "a|b"},
+			wantErr:  "grep: conflicting matchers specified\nTry 'grep --help' for more information.\n",
+			wantCode: 2,
 		},
 		{
 			name:  "long option",
