@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -229,7 +230,12 @@ type options struct {
 // optSet describes the options of strings.
 var optSet = getopt.Set{
 	Valued: "nt",
-	Long:   map[string]rune{"print-file-name": 'f'},
+	Long: map[string]rune{
+		"all":             'a',
+		"bytes":           'n',
+		"print-file-name": 'f',
+		"radix":           't',
+	},
 }
 
 // usage describes the options of strings.
@@ -237,15 +243,15 @@ const usage = `Usage: strings [OPTION]... [FILE]...
 Print the sequences of printable characters of at least 4 bytes each found
 in the given files, or the standard input when no file is given.
 
-  -a
+  -a, --all
          scan the whole file, not only the loaded data segments
   -f, --print-file-name
          print the file name before each string
-  -n MIN
+  -n, --bytes=MIN
          print strings of at least MIN bytes (default 4)
   -o
          print the offsets in octal, like -t o
-  -t RADIX
+  -t, --radix=RADIX
          print the offsets in the given radix: d (decimal), o (octal) or
          x (hexadecimal)
 ` + stdopts.Tail
@@ -258,9 +264,9 @@ func parseFlags(args []string) (options, []string, error) {
 		case 'f':
 			opts.printFileNames = true
 		case 'n':
-			n, err := strconv.Atoi(value)
-			if err != nil || n < 1 {
-				return errors.New("invalid minimum string length")
+			n, err := parseMinLength(value)
+			if err != nil {
+				return err
 			}
 			opts.minLength = n
 		case 'o':
@@ -279,6 +285,30 @@ func parseFlags(args []string) (options, []string, error) {
 		return options{}, nil, err
 	}
 	return opts, operands, nil
+}
+
+// maxMinLength is the largest minimum string length GNU strings accepts.
+const maxMinLength = 1<<32 - 2
+
+// parseMinLength parses the minimum string length like GNU strings: leading
+// blanks, an optional '+', and a C-style base prefix are accepted.
+func parseMinLength(value string) (int, error) {
+	s := strings.TrimLeft(value, " \t\n\v\f\r")
+	s = strings.TrimPrefix(s, "+")
+	base := 10
+	switch {
+	case strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X"):
+		base, s = 16, s[2:]
+	case strings.HasPrefix(s, "0b") || strings.HasPrefix(s, "0B"):
+		base, s = 2, s[2:]
+	case strings.HasPrefix(s, "0"):
+		base, s = 8, s[1:]
+	}
+	n, err := strconv.ParseUint(s, base, 64)
+	if err != nil || n < 1 || n > maxMinLength || int64(int(n)) != int64(n) {
+		return 0, errors.New("invalid minimum string length")
+	}
+	return int(n), nil
 }
 
 func offsetBase(format byte) int {

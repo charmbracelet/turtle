@@ -144,6 +144,90 @@ func TestRun(t *testing.T) {
 			wantErr:  "strings: dir: invalid argument\n",
 			wantCode: 1,
 		},
+		{
+			name:  "minimum length accepts leading blanks and plus",
+			args:  []string{"-n", "  +4", "file"},
+			files: fsx.MemoryFS{"file": {Data: []byte("\x01abcd")}},
+			want:  "abcd\n",
+		},
+		{
+			name:  "minimum length accepts hexadecimal and octal prefixes",
+			args:  []string{"-n", "0x4", "-n", "010", "file"},
+			files: fsx.MemoryFS{"file": {Data: []byte("abcdefgh")}},
+			want:  "abcdefgh\n",
+		},
+		{
+			name:     "minimum length rejects trailing text",
+			args:     []string{"-n", "4x"},
+			wantErr:  "strings: invalid minimum string length\nTry 'strings --help' for more information.\n",
+			wantCode: 1,
+		},
+		{
+			name:     "minimum length rejects overflow",
+			args:     []string{"-n", "4294967295"},
+			wantErr:  "strings: invalid minimum string length\nTry 'strings --help' for more information.\n",
+			wantCode: 1,
+		},
+		{
+			name:  "long options",
+			args:  []string{"--all", "--bytes=2", "--radix=x", "file"},
+			files: fsx.MemoryFS{"file": {Data: []byte("\x01ab")}},
+			want:  "1 ab\n",
+		},
+		{
+			name:  "long bytes takes a separate argument",
+			args:  []string{"--bytes", "2", "-f", "file"},
+			files: fsx.MemoryFS{"file": {Data: []byte("\x01ab")}},
+			want:  "file: ab\n",
+		},
+		{
+			name:     "radix above 9 is rejected",
+			args:     []string{"-t", "10"},
+			wantErr:  "strings: invalid format type\nTry 'strings --help' for more information.\n",
+			wantCode: 1,
+		},
+		{
+			name:     "long radix above 9 is rejected",
+			args:     []string{"--radix=10"},
+			wantErr:  "strings: invalid format type\nTry 'strings --help' for more information.\n",
+			wantCode: 1,
+		},
+		{
+			name:  "repeated options keep the last value",
+			args:  []string{"-n4", "-n2", "-t", "x", "-t", "d", "file"},
+			files: fsx.MemoryFS{"file": {Data: []byte("\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0aABCD")}},
+			want:  "10 ABCD\n",
+		},
+		{
+			name:  "grouped options with an attached value",
+			args:  []string{"-afn2", "file"},
+			files: fsx.MemoryFS{"file": {Data: []byte("\x01ab")}},
+			want:  "file: ab\n",
+		},
+		{
+			name:  "explicit dash reads standard input",
+			args:  []string{"-"},
+			stdin: bytes.NewBufferString("\x01abcd"),
+			want:  "abcd\n",
+		},
+		{
+			name:  "double dash allows option-like operands",
+			args:  []string{"-n2", "--", "-f"},
+			files: fsx.MemoryFS{"-f": {Data: []byte("abcd")}},
+			want:  "abcd\n",
+		},
+		{
+			name:  "help after an operand",
+			args:  []string{"file", "--help"},
+			files: fsx.MemoryFS{"file": {Data: []byte("abcd")}},
+			want:  usage,
+		},
+		{
+			name:  "version after an operand",
+			args:  []string{"file", "--version"},
+			files: fsx.MemoryFS{"file": {Data: []byte("abcd")}},
+			want:  "strings (charm.land/turtle/coreutils) " + coreutils.Version + "\nhttps://charm.land/turtle\n",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
