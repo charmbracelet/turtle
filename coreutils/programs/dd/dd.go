@@ -49,10 +49,11 @@ func New(rt *coreutils.Runtime) coreutils.Program {
 //
 // Copying is interrupted when ctx is done, and the context error is returned.
 func (p *Prog) Run(ctx context.Context, args ...string) error {
-	if done, err := p.standardOptions(args); done {
+	operands, done, err := p.standardOptions(args)
+	if done {
 		return err
 	}
-	op, err := parseOperands(p.Runtime, args)
+	op, err := parseOperands(p.Runtime, operands)
 	if err == nil {
 		err = op.finalize()
 	}
@@ -85,33 +86,39 @@ func (p *Prog) run(ctx context.Context, op *options) error {
 }
 
 // standardOptions handles --help and --version, which are the only options
-// dd takes. They are only recognized before the first operand.
-func (p *Prog) standardOptions(args []string) (bool, error) {
+// dd takes, and drops the -- that ends the options. Options are only
+// recognized before the first operand or --.
+func (p *Prog) standardOptions(args []string) (operands []string, done bool, err error) {
+	options := true
 	for _, arg := range args {
-		if !strings.HasPrefix(arg, "--") {
-			return false, nil
+		if arg == "--" {
+			options = false
+			continue
 		}
-		switch arg {
-		case "--help":
-			if _, err := io.WriteString(p.Stdout, usage); err != nil {
-				return true, &coreutils.ExitError{Code: 1, Err: err}
+		if options && strings.HasPrefix(arg, "--") {
+			switch arg {
+			case "--help":
+				if _, err := io.WriteString(p.Stdout, usage); err != nil {
+					return nil, true, &coreutils.ExitError{Code: 1, Err: err}
+				}
+				return nil, true, nil
+			case "--version":
+				out := stdopts.VersionText("dd")
+				if _, err := io.WriteString(p.Stdout, out); err != nil {
+					return nil, true, &coreutils.ExitError{Code: 1, Err: err}
+				}
+				return nil, true, nil
+			default:
+				err := fmt.Errorf("unrecognized option '%s'", arg)
+				stdopts.Errorf(p.Runtime, "dd", "%v", err)
+				stdopts.TryHelp(p.Runtime, "dd")
+				return nil, true, &coreutils.ExitError{Code: 1, Err: err}
 			}
-			return true, nil
-		case "--version":
-			out := stdopts.VersionText("dd")
-			if _, err := io.WriteString(p.Stdout, out); err != nil {
-				return true, &coreutils.ExitError{Code: 1, Err: err}
-			}
-			return true, nil
-		case "--":
-		default:
-			err := fmt.Errorf("unrecognized option '%s'", arg)
-			stdopts.Errorf(p.Runtime, "dd", "%v", err)
-			stdopts.TryHelp(p.Runtime, "dd")
-			return true, &coreutils.ExitError{Code: 1, Err: err}
 		}
+		options = false
+		operands = append(operands, arg)
 	}
-	return false, nil
+	return operands, false, nil
 }
 
 // engine holds the state of one copy: the open input and output, the

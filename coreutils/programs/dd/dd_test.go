@@ -187,6 +187,13 @@ func TestRunCopy(t *testing.T) {
 			WantErr: "0+0 records in\n0+0 records out\n",
 		},
 		{
+			Name:    "-- is dropped anywhere and ends option parsing",
+			Stdin:   strings.NewReader("012345"),
+			Args:    []string{"--", "ibs=2", "--", "count=2", "--"},
+			Want:    "0123",
+			WantErr: "2+0 records in\n0+1 records out\n",
+		},
+		{
 			Name:    "count in bytes, as a trailing B asks",
 			Stdin:   strings.NewReader("0123456789"),
 			Args:    []string{"ibs=4", "count=7B"},
@@ -1067,6 +1074,18 @@ func TestRunStandardOptions(t *testing.T) {
 			Args:     []string{"if=x", "--help"},
 			WantExit: 1,
 			WantErr:  "dd: unrecognized operand '--help'\nTry 'dd --help' for more information.\n",
+		},
+		{
+			Name:     "-- ends the options before help",
+			Args:     []string{"--", "--help"},
+			WantExit: 1,
+			WantErr:  "dd: unrecognized operand '--help'\nTry 'dd --help' for more information.\n",
+		},
+		{
+			Name:     "-- is dropped after an operand",
+			Args:     []string{"if=x", "--", "--version"},
+			WantExit: 1,
+			WantErr:  "dd: unrecognized operand '--version'\nTry 'dd --help' for more information.\n",
 		},
 	}
 
