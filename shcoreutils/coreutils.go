@@ -178,7 +178,7 @@ func (h *handler) exec(ctx context.Context, opts turtle.ExecOpts) (int, error) {
 	args := append([]string{opts.Name}, opts.Args...)
 	if err := h.next(ctx, args); err != nil {
 		if ctx.Err() != nil {
-			return 0, ctx.Err()
+			return 125, ctx.Err()
 		}
 		if code, ok := errors.AsType[interp.ExitStatus](err); ok {
 			return int(code), nil
