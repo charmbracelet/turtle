@@ -26,6 +26,7 @@ import (
 //	invalid.txt: "\xffa\xfe é\n"           (1 line, 2 words, 7 bytes, 4 chars, 2 longest)
 //	"-l":        "x\n"                     (1 line, 1 word, 2 bytes, 1 longest)
 //	sub/inner.txt: "inner\n"               (1 line, 1 word, 6 bytes, 5 longest)
+//	dir:           a directory
 func testFS() fsx.MemoryFS {
 	return fsx.MemoryFS{
 		"file.txt":      {Data: []byte("hello world\nfoo bar\n")},
@@ -37,6 +38,7 @@ func testFS() fsx.MemoryFS {
 		"invalid.txt":   {Data: []byte{0xff, 'a', 0xfe, ' ', 0xc3, 0xa9, '\n'}},
 		"-l":            {Data: []byte("x\n")},
 		"sub/inner.txt": {Data: []byte("inner\n")},
+		"dir":           {Mode: fs.ModeDir},
 	}
 }
 
@@ -695,10 +697,18 @@ func TestRunErrors(t *testing.T) {
 			WantExit: 1,
 		},
 		{
-			Name:     "file read error",
-			Stdin:    strings.NewReader(""),
+			Name:     "directory operand writes zero counts before the error",
+			FS:       testFS(),
 			Args:     []string{"dir"},
-			FS:       fsx.MemoryFS{"dir": {Mode: fs.ModeDir}},
+			Want:     "0 0 0 dir\n",
+			WantErr:  "wc: dir: invalid argument\n",
+			WantExit: 1,
+		},
+		{
+			Name:     "a directory doesn't stop the other files",
+			FS:       testFS(),
+			Args:     []string{"dir", "file.txt"},
+			Want:     "0 0 0 dir\n2 4 20 file.txt\n2 4 20 total\n",
 			WantErr:  "wc: dir: invalid argument\n",
 			WantExit: 1,
 		},

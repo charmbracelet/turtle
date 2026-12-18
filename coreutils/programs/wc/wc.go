@@ -28,12 +28,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"charm.land/turtle/coreutils"
 
+	"charm.land/turtle/coreutils/internal/ctxio"
 	"charm.land/turtle/coreutils/internal/getopt"
 	"charm.land/turtle/coreutils/internal/input"
 	"charm.land/turtle/coreutils/internal/patherr"
@@ -87,10 +89,15 @@ func (p *Prog) Run(ctx context.Context, args ...string) error {
 			ok = false
 			continue
 		}
-		got, err := p.count(ctx, in, opts)
+		got, dir, err := p.count(ctx, in, opts)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
+			}
+			if dir && opts.total != totalOnly {
+				if err := p.write(counts{}, in.Name, opts); err != nil {
+					return err
+				}
 			}
 			stdopts.Errorf(p.Runtime, "wc", "%s: %v", in.Label(), patherr.Unwrap(err))
 			ok = false
@@ -131,17 +138,31 @@ func (p *Prog) writeTotal(opts options, inputs int) bool {
 	}
 }
 
-// count reads in and returns its counts.
-func (p *Prog) count(ctx context.Context, in input.Input, opts options) (counts, error) {
+// count reads in and returns its counts and whether it's a directory.
+func (p *Prog) count(ctx context.Context, in input.Input, opts options) (counts, bool, error) {
 	r, err := input.Open(p.Runtime, ctx, in)
 	if err != nil {
-		return counts{}, err
+		return counts{}, false, err
 	}
 	defer r.Close()
 
 	s := scanner{opts: opts}
 	err = s.readFrom(r)
-	return s.c, err
+	return s.c, isDirectory(r), err
+}
+
+// isDirectory reports whether r is an open directory.
+func isDirectory(r io.ReadCloser) bool {
+	c, ok := r.(ctxio.ReadCloser)
+	if !ok {
+		return false
+	}
+	f, ok := c.RC.(fs.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	return err == nil && info.IsDir()
 }
 
 // write writes a line with the requested counts, followed by name when it's
