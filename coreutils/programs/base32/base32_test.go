@@ -155,6 +155,30 @@ func TestRunEncodeWrap(t *testing.T) {
 			Want:  "MFQWCYLBMFQWCYLB\nMFQWCYLBMFQWCYLB\n",
 		},
 		{
+			Name:  "leading space before the wrap size",
+			Stdin: strings.NewReader(strings.Repeat("a", 20)),
+			Args:  []string{"-w", " 16"},
+			Want:  "MFQWCYLBMFQWCYLB\nMFQWCYLBMFQWCYLB\n",
+		},
+		{
+			Name:  "leading tab before the wrap size",
+			Stdin: strings.NewReader(strings.Repeat("a", 20)),
+			Args:  []string{"-w", "\t16"},
+			Want:  "MFQWCYLBMFQWCYLB\nMFQWCYLBMFQWCYLB\n",
+		},
+		{
+			Name:  "leading newline before the wrap size",
+			Stdin: strings.NewReader(strings.Repeat("a", 20)),
+			Args:  []string{"-w", "\n16"},
+			Want:  "MFQWCYLBMFQWCYLB\nMFQWCYLBMFQWCYLB\n",
+		},
+		{
+			Name:  "leading blanks before zero disable wrapping",
+			Stdin: strings.NewReader("hello"),
+			Args:  []string{"-w", " \t\n 0"},
+			Want:  "NBSWY3DP",
+		},
+		{
 			Name:  "one character per line",
 			Stdin: strings.NewReader("f"),
 			Args:  []string{"-w", "1"},
@@ -484,6 +508,12 @@ func TestRunOptions(t *testing.T) {
 			Name:     "an invalid wrap size for the long option",
 			Args:     []string{"--wrap=x"},
 			WantErr:  "base32: invalid wrap size: 'x'\nTry 'base32 --help' for more information.\n",
+			WantExit: 2,
+		},
+		{
+			Name:     "a trailing blank in the wrap size",
+			Args:     []string{"-w", "5 "},
+			WantErr:  "base32: invalid wrap size: '5 '\nTry 'base32 --help' for more information.\n",
 			WantExit: 2,
 		},
 		{
