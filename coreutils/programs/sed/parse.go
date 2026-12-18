@@ -181,8 +181,13 @@ func (p *parser) command() (*command, error) {
 			return nil, errors.New("a step address can't close a range")
 		}
 	}
-	if cmd.a1 != nil && cmd.a1.zero && cmd.a2 == nil {
-		return nil, errors.New("0 address can only be the first of a range")
+	if cmd.a1 != nil && cmd.a1.zero {
+		if cmd.a2 == nil {
+			return nil, errors.New("0 address can only be the first of a range")
+		}
+		if cmd.a2.re == nil {
+			return nil, errors.New("invalid usage of line address 0")
+		}
 	}
 	p.blanks()
 	for p.peek() == '!' {
