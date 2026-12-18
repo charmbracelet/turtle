@@ -128,11 +128,14 @@ var longOptions = map[string]rune{
 // optSet describes the options of the utility.
 var optSet = getopt.Set{Valued: "S", Long: longOptions}
 
-// Suffix errors don't carry the help hint GNU gzip omits for them.
+// Suffix errors are reported without the help hint, as GNU gzip does.
 var (
 	errEmptySuffix = errors.New("'': invalid suffix")
 	errSlashSuffix = errors.New("suffix contains '/'")
 )
+
+// errStop ends option parsing once -h or -V is handled.
+var errStop = errors.New("stop")
 
 // parseFlags parses args on top of the base options of the program. Option
 // parsing stops at the first operand or at "--".
@@ -145,8 +148,10 @@ func parseFlags(args []string, base zcore.Options) (settings, error) {
 			set.apply(opt)
 		case 'h':
 			set.help = true
+			return errStop
 		case 'V':
 			set.version = true
+			return errStop
 		case 'S':
 			if strings.Contains(value, "/") {
 				return errSlashSuffix
@@ -160,6 +165,9 @@ func parseFlags(args []string, base zcore.Options) (settings, error) {
 		}
 		return nil
 	})
+	if errors.Is(err, errStop) {
+		return set, nil
+	}
 	if err != nil {
 		return settings{}, err
 	}

@@ -1063,6 +1063,38 @@ func TestGzipInfo(t *testing.T) {
 		}
 		wantData(t, fsys, map[string]string{"a.txt": "alpha\n"})
 	})
+
+	t.Run("informational options stop before later errors", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			args    []string
+			wantOut string
+			wantErr string
+			exit    int
+		}{
+			{"-h before an invalid option", []string{"-h", "-Z"}, "Usage: gzip ", "", 0},
+			{"-V before an invalid option", []string{"-V", "--bogus"}, "gzip (charm.land/turtle/coreutils) ", "", 0},
+			{"-h before an empty suffix", []string{"-S", "", "-h"}, "Usage: gzip ", "", 0},
+			{"a slash suffix before -h", []string{"-S", "/", "-h"}, "", "gzip: suffix contains '/'\n", 1},
+			{"an invalid option before -h", []string{"-Z", "-h"}, "", "gzip: invalid option -- 'Z'\nTry 'gzip --help' for more information.\n", 1},
+		}
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				res, fsys := run(t, New, testFS(), nil, nil, test.args...)
+
+				if res.exit != test.exit {
+					t.Errorf("exit = %d, want %d (%s)", res.exit, test.exit, res.stderr)
+				}
+				if !strings.HasPrefix(res.stdout, test.wantOut) {
+					t.Errorf("stdout = %q, want it to start with %q", res.stdout, test.wantOut)
+				}
+				if res.stderr != test.wantErr {
+					t.Errorf("stderr = %q, want %q", res.stderr, test.wantErr)
+				}
+				wantData(t, fsys, map[string]string{"a.txt": "alpha\n"})
+			})
+		}
+	})
 }
 
 func TestHelpVersion(t *testing.T) {
