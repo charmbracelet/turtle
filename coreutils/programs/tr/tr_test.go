@@ -380,6 +380,24 @@ func TestRunTruncate(t *testing.T) {
 			Want:  "xy",
 		},
 		{
+			Name:  "an empty string2 leaves the input unchanged",
+			Stdin: strings.NewReader("abcdef"),
+			Args:  []string{"-t", "abc", ""},
+			Want:  "abcdef",
+		},
+		{
+			Name:  "a complemented empty string2 leaves the input unchanged",
+			Stdin: strings.NewReader("a漢\x00"),
+			Args:  []string{"-ct", "a", ""},
+			Want:  "a漢\x00",
+		},
+		{
+			Name:  "squeezing with an empty string2 leaves the input unchanged",
+			Stdin: strings.NewReader("aabbc"),
+			Args:  []string{"-ts", "ab", ""},
+			Want:  "aabbc",
+		},
+		{
 			Name:  "the complement is truncated after being expanded",
 			Stdin: strings.NewReader("\x00\x01\x02a"),
 			Args:  []string{"-ct", "a", "xy"},

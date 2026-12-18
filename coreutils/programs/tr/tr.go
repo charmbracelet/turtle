@@ -438,7 +438,7 @@ func expandPair(elems1, elems2 []charset.Elem, conversions map[int]bool, complem
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if len(members2) == 0 && len(members1) > 0 {
+	if !truncate && len(members2) == 0 && len(members1) > 0 {
 		return nil, nil, nil, errors.New("when translating, string2 must be non-empty")
 	}
 	if truncate && len(members1) > len(members2) {
