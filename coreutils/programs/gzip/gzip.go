@@ -182,6 +182,7 @@ func (s *settings) apply(opt rune) {
 	case 'k':
 		s.Keep = true
 	case 'N':
+		s.NoName = false
 		s.StoreName = true
 	case 'n':
 		s.NoName = true

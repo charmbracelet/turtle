@@ -192,6 +192,32 @@ func TestGzipCompresses(t *testing.T) {
 			t.Errorf("stored ModTime = %v, want %v", header.ModTime, mtime)
 		}
 	})
+
+	t.Run("the last of -N and -n wins", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			args     []string
+			wantName string
+			wantTime time.Time
+		}{
+			{"-N after -n stores the name and time", []string{"-n", "-N"}, "a.txt", mtime},
+			{"-n after -N hides the name and time", []string{"-N", "-n"}, "", time.Time{}},
+		}
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				fsys := fsx.MemoryFS{"a.txt": {Data: []byte("alpha\n"), Mode: 0o644, ModTime: mtime}}
+				_, fsys = run(t, New, fsys, nil, nil, append(test.args, "a.txt")...)
+
+				header := readHeader(t, fsys, "a.txt.gz")
+				if header.Name != test.wantName {
+					t.Errorf("stored Name = %q, want %q", header.Name, test.wantName)
+				}
+				if !header.ModTime.Equal(test.wantTime) {
+					t.Errorf("stored ModTime = %v, want %v", header.ModTime, test.wantTime)
+				}
+			})
+		}
+	})
 }
 
 func TestGzipOptions(t *testing.T) {
@@ -558,6 +584,28 @@ func TestGunzipSuffixes(t *testing.T) {
 			t.Errorf("exit = %d, want 0 (%s)", res.exit, res.stderr)
 		}
 		wantData(t, fsys, map[string]string{"sub/named.txt": "alpha\n"}, "sub/a.gz")
+	})
+
+	t.Run("the last of -N and -n picks the restored name", func(t *testing.T) {
+		tests := []struct {
+			name string
+			args []string
+			out  string
+		}{
+			{"-N after -n restores the stored name", []string{"-n", "-N"}, "named.txt"},
+			{"-n after -N uses the suffix name", []string{"-N", "-n"}, "a"},
+		}
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				fsys := fsx.MemoryFS{"a.gz": {Data: []byte(gz(t, "named.txt", mtime, "alpha\n")), Mode: 0o644}}
+				res, fsys := run(t, Gunzip, fsys, nil, nil, append(test.args, "a.gz")...)
+
+				if res.exit != 0 {
+					t.Errorf("exit = %d, want 0 (%s)", res.exit, res.stderr)
+				}
+				wantData(t, fsys, map[string]string{test.out: "alpha\n"}, "a.gz")
+			})
+		}
 	})
 
 	t.Run("-N refuses a stored name equal to the compressed input", func(t *testing.T) {
