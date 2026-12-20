@@ -206,9 +206,19 @@ func Reverse(p Patch) Patch {
 		r.Hunks = append(r.Hunks, Hunk{
 			FromLine: h.ToLine,
 			ToLine:   h.FromLine,
-			Old:      h.New,
-			New:      h.Old,
+			Old:      reverseSide(h.New, DeleteLine),
+			New:      reverseSide(h.Old, InsertLine),
 		})
 	}
 	return r
+}
+
+func reverseSide(lines []HunkLine, kind LineKind) []HunkLine {
+	out := slices.Clone(lines)
+	for i, line := range out {
+		if line.Kind != ContextLine {
+			out[i].Kind = kind
+		}
+	}
+	return out
 }
