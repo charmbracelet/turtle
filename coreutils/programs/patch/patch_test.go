@@ -311,6 +311,30 @@ func TestRunSearch(t *testing.T) {
 }
 
 func TestRunRejects(t *testing.T) {
+	t.Run("reversed unified hunks", func(t *testing.T) {
+		tests := []struct{ name, from, to, reject string }{
+			{"replacement", "1\n2\n3\n", "1\nX\n3\n", "@@ -1,3 +1,3 @@\n 1\n-X\n+2\n 3\n"},
+			{"insertion", "1\n3\n", "1\n2\n3\n", "@@ -1,3 +1,2 @@\n 1\n-2\n 3\n"},
+			{"deletion", "1\n2\n3\n", "1\n3\n", "@@ -1,2 +1,3 @@\n 1\n+2\n 3\n"},
+		}
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				const original = "a\nb\nc\n"
+				fsys := fsx.MemoryFS{"f": {Data: []byte(original)}}
+				testutil.Once(t, New, testutil.Case{
+					Name:     test.name,
+					Stdin:    strings.NewReader(unifiedPatch("f", "f", test.from, test.to)),
+					FS:       fsys,
+					Args:     []string{"-R", "f"},
+					WantErr:  "patching file f\nHunk #1 FAILED at 1.\n1 out of 1 hunks FAILED -- saving rejects to file f.rej\n",
+					WantExit: 1,
+				})
+				checkFile(t, fsys, "f", original)
+				checkFile(t, fsys, "f.rej", test.reject)
+			})
+		}
+	})
+
 	t.Run("failed hunk saved to the reject file", func(t *testing.T) {
 		fsys := fsx.MemoryFS{"f": {Data: []byte("1\n9\n3\n")}}
 		testutil.Once(t, New, testutil.Case{

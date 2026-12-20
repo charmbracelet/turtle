@@ -48,12 +48,13 @@ func writeHunkUnified(w io.Writer, h Hunk) error {
 			}
 			i, j = i+1, j+1
 		default:
-			l := h.Old[i]
-			if i >= len(h.Old) {
+			var l HunkLine
+			if i < len(h.Old) {
+				l = h.Old[i]
+				i++
+			} else {
 				l = h.New[j]
 				j++
-			} else {
-				i++
 			}
 			if err := writeHunkLine(w, " ", l); err != nil {
 				return err
